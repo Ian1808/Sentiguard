@@ -1,0 +1,739 @@
+from flask import Flask, redirect, request, session, jsonify
+from flask_cors import CORS
+from googleapiclient.discovery import build
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from ml_predictor import predict_email, retrain_with_sample
+import supabase_store as store
+import requests, base64, re, os, traceback, imaplib, email as emaillib
+from email.header import decode_header
+from datetime import datetime, timezone, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+from dotenv import load_dotenv
+
+load_dotenv()
+
+os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
+
+app = Flask(__name__)
+app.secret_key = os.environ["SECRET_KEY"]
+
+# Frontend now lives on Vercel — this backend no longer serves the React
+# build, so there's no static folder wiring here.
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+IS_PROD = os.environ.get("FLASK_ENV") == "production" and not FRONTEND_URL.startswith("http://localhost")
+
+app.config.update(
+    SESSION_COOKIE_SAMESITE="None" if IS_PROD else "Lax",
+    SESSION_COOKIE_SECURE=IS_PROD,
+    SESSION_COOKIE_HTTPONLY=True,
+)
+
+_extra_origins = [o.strip() for o in os.environ.get("EXTRA_CORS_ORIGINS", "").split(",") if o.strip()]
+CORS(app, supports_credentials=True,
+     origins=[FRONTEND_URL, "http://localhost:3000", "http://localhost:5000"] + _extra_origins)
+
+GOOGLE_CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
+GOOGLE_CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
+VIRUSTOTAL_API_KEY = os.environ["VIRUSTOTAL_API_KEY"]
+
+REDIRECT_URI = None  # set per-request in login()
+AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
+TOKEN_URI = "https://oauth2.googleapis.com/token"
+SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "openid",
+]
+SCOPE_STR = " ".join(SCOPES)
+
+IMAP_SERVERS = {
+    "gmail.com": ("imap.gmail.com", 993),
+    "googlemail.com": ("imap.gmail.com", 993),
+    "outlook.com": ("outlook.office365.com", 993),
+    "hotmail.com": ("outlook.office365.com", 993),
+    "live.com": ("outlook.office365.com", 993),
+    "yahoo.com": ("imap.mail.yahoo.com", 993),
+    "ymail.com": ("imap.mail.yahoo.com", 993),
+    "icloud.com": ("imap.mail.me.com", 993),
+    "me.com": ("imap.mail.me.com", 993),
+}
+
+# ── Helpers ───────────────────────────────────────────────────
+def is_guest():  return session.get("mode") == "guest"
+def is_imap():   return session.get("mode") == "imap"
+def is_gmail():  return session.get("mode") == "user"
+
+
+def creds_from_db():
+    """Build (and refresh if needed) Google Credentials for the current session's user,
+    persisting any refreshed access token back to Supabase."""
+    user_id = session.get("user", {}).get("id")
+    if not user_id:
+        return None
+    row = store.get_user_by_id(user_id)
+    access_token, refresh_token = store.get_decrypted_google_tokens(app.secret_key, row)
+    if not access_token:
+        return None
+    creds = Credentials(
+        token=access_token, refresh_token=refresh_token,
+        token_uri=TOKEN_URI, client_id=GOOGLE_CLIENT_ID,
+        client_secret=GOOGLE_CLIENT_SECRET, scopes=SCOPES,
+    )
+    if creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(GoogleAuthRequest())
+            store.update_google_access_token(
+                app.secret_key, user_id, creds.token,
+                expiry_iso=creds.expiry.replace(tzinfo=timezone.utc).isoformat() if creds.expiry else None,
+            )
+        except Exception as e:
+            print(f"[Auth] Token refresh failed: {e}")
+            return None
+    return creds
+
+
+def extract_body(payload):
+    if payload.get("mimeType") == "text/plain":
+        data = payload.get("body", {}).get("data", "")
+        if data:
+            return base64.urlsafe_b64decode(data).decode("utf-8", errors="ignore")
+    if payload.get("mimeType") == "text/html":
+        data = payload.get("body", {}).get("data", "")
+        if data:
+            html = base64.urlsafe_b64decode(data).decode("utf-8", errors="ignore")
+            return re.sub(r"<[^>]+>", " ", html)
+    for part in payload.get("parts", []):
+        result = extract_body(part)
+        if result: return result
+    return ""
+
+
+def extract_urls(text):
+    return re.findall(r"https?://[^\s\"'<>]+", text)
+
+
+# ── URL result cache (avoids rescanning same URL twice) ───────
+_url_cache = {}
+_url_cache_lock = threading.Lock()
+URL_CACHE_MAX = 500
+
+
+def check_url_virustotal(url):
+    with _url_cache_lock:
+        if url in _url_cache:
+            return _url_cache[url]
+    try:
+        headers = {"x-apikey": VIRUSTOTAL_API_KEY}
+        resp = requests.post("https://www.virustotal.com/api/v3/urls",
+            headers=headers, data={"url": url}, timeout=8)
+        if resp.status_code != 200:
+            result = {"url": url, "status": "error", "malicious": 0, "total": 0}
+        else:
+            url_id = resp.json()["data"]["id"]
+            analysis = requests.get(
+                f"https://www.virustotal.com/api/v3/analyses/{url_id}",
+                headers=headers, timeout=8).json()
+            stats = analysis.get("data", {}).get("attributes", {}).get("stats", {})
+            result = {"url": url, "status": "checked",
+                      "malicious": stats.get("malicious", 0),
+                      "suspicious": stats.get("suspicious", 0),
+                      "harmless": stats.get("harmless", 0),
+                      "total": sum(stats.values()) if stats else 0}
+    except Exception as e:
+        result = {"url": url, "status": "error", "error": str(e)}
+    with _url_cache_lock:
+        if len(_url_cache) < URL_CACHE_MAX:
+            _url_cache[url] = result
+    return result
+
+
+def check_urls_parallel(urls):
+    if not urls: return []
+    if len(urls) == 1: return [check_url_virustotal(urls[0])]
+    with ThreadPoolExecutor(max_workers=min(len(urls), 5)) as ex:
+        futures = {ex.submit(check_url_virustotal, u): u for u in urls}
+        results = [f.result() for f in as_completed(futures)]
+    order = {u: i for i, u in enumerate(urls)}
+    results.sort(key=lambda r: order.get(r["url"], 99))
+    return results
+
+
+def fetch_single_gmail_metadata(creds, mid):
+    try:
+        svc = build("gmail", "v1", credentials=creds)
+        m = svc.users().messages().get(
+            userId="me", id=mid, format="metadata",
+            metadataHeaders=["Subject", "From", "Date"]).execute()
+        headers = {h["name"]: h["value"] for h in m["payload"].get("headers", [])}
+        return {
+            "id": mid,
+            "subject": headers.get("Subject", "(No Subject)"),
+            "from": headers.get("From", "Unknown"),
+            "date": headers.get("Date", ""),
+            "snippet": m.get("snippet", ""),
+        }
+    except Exception:
+        return None
+
+
+# ── Auth routes ───────────────────────────────────────────────
+@app.route("/auth/login")
+def login():
+    import secrets
+    state = secrets.token_urlsafe(32)
+    session["state"] = state
+    base_url = request.host_url.rstrip("/")
+    redirect_uri = f"{base_url}/oauth/callback"
+    session["redirect_uri"] = redirect_uri
+    params = {
+        "client_id": GOOGLE_CLIENT_ID, "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": SCOPE_STR,
+        "access_type": "offline", "prompt": "consent", "state": state,
+    }
+    query = "&".join(f"{k}={requests.utils.quote(str(v))}" for k, v in params.items())
+    return jsonify({"auth_url": f"{AUTH_URI}?{query}"})
+
+
+@app.route("/auth/guest", methods=["POST"])
+def guest_login():
+    session.clear()
+    session["mode"] = "guest"
+    session["user"] = {"id": None, "email": "guest@sentiguard.local", "name": "Guest User",
+                        "picture": None, "is_guest": True}
+    return jsonify({"success": True, "user": session["user"]})
+
+
+@app.route("/auth/imap", methods=["POST"])
+def imap_login():
+    data = request.json or {}
+    email_addr = data.get("email", "").strip().lower()
+    password = data.get("password", "").strip()
+    custom_server = data.get("imap_server", "").strip()
+    custom_port = int(data.get("imap_port", 993))
+
+    if not email_addr or not password:
+        return jsonify({"error": "Email and password are required"}), 400
+
+    domain = email_addr.split("@")[-1] if "@" in email_addr else ""
+    if custom_server:
+        imap_host, imap_port = custom_server, custom_port
+    elif domain in IMAP_SERVERS:
+        imap_host, imap_port = IMAP_SERVERS[domain]
+    else:
+        imap_host = f"mail.{domain}"
+        imap_port = 993
+
+    try:
+        mail = imaplib.IMAP4_SSL(imap_host, imap_port)
+        mail.login(email_addr, password)
+        mail.select("INBOX")
+        _, data_count = mail.search(None, "ALL")
+        total = len(data_count[0].split()) if data_count[0] else 0
+        mail.logout()
+
+        name = email_addr.split("@")[0].replace(".", " ").title()
+        user_row = store.upsert_imap_user(app.secret_key, email_addr, name,
+                                           imap_host, imap_port, password)
+
+        session.clear()
+        session["mode"] = "imap"
+        session["user"] = {
+            "id": user_row["id"], "email": email_addr, "name": name,
+            "picture": None, "is_guest": False,
+        }
+        print(f"[IMAP] Login success: {email_addr} via {imap_host} ({total} emails)")
+        return jsonify({"success": True, "user": {
+            "email": email_addr, "name": name, "picture": None,
+            "is_guest": False, "total_emails": total,
+        }})
+    except imaplib.IMAP4.error as e:
+        return jsonify({"error": f"Login failed: {str(e)}"}), 401
+    except Exception as e:
+        return jsonify({"error": f"Connection error: {str(e)}"}), 500
+
+
+@app.route("/oauth/callback")
+def oauth_callback():
+    try:
+        code = request.args.get("code")
+        if not code: return jsonify({"error": "No code"}), 400
+        redirect_uri = session.get("redirect_uri",
+            request.host_url.rstrip("/") + "/oauth/callback")
+        token_resp = requests.post(TOKEN_URI, data={
+            "code": code, "client_id": GOOGLE_CLIENT_ID,
+            "client_secret": GOOGLE_CLIENT_SECRET,
+            "redirect_uri": redirect_uri, "grant_type": "authorization_code",
+        })
+        token_data = token_resp.json()
+        if "error" in token_data:
+            return jsonify({"error": token_data.get("error_description")}), 400
+
+        access_token = token_data["access_token"]
+        refresh_token = token_data.get("refresh_token")
+        expires_in = token_data.get("expires_in")
+        expiry_iso = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat() if expires_in else None
+
+        creds = Credentials(
+            token=access_token, refresh_token=refresh_token,
+            token_uri=TOKEN_URI, client_id=GOOGLE_CLIENT_ID,
+            client_secret=GOOGLE_CLIENT_SECRET, scopes=SCOPES,
+        )
+        service = build("oauth2", "v2", credentials=creds)
+        info = service.userinfo().get().execute()
+
+        user_row = store.upsert_gmail_user(
+            app.secret_key, info.get("email"), info.get("name"), info.get("picture"),
+            access_token, refresh_token, expiry_iso,
+        )
+
+        session["mode"] = "user"
+        session["user"] = {
+            "id": user_row["id"], "email": info.get("email"), "name": info.get("name"),
+            "picture": info.get("picture"), "is_guest": False,
+        }
+        frontend = FRONTEND_URL.rstrip("/")
+        return redirect(f"{frontend}/dashboard")
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/auth/user")
+def get_user():
+    if "user" not in session:
+        return jsonify({"logged_in": False})
+    return jsonify({"logged_in": True, "user": session["user"],
+                    "mode": session.get("mode", "guest")})
+
+
+@app.route("/auth/logout")
+def logout():
+    session.clear()
+    return jsonify({"success": True})
+
+
+# ── Email ID fetching (Gmail) ─────────────────────────────────
+@app.route("/emails/ids")
+def get_email_ids():
+    if not is_gmail():
+        return jsonify({"error": "Gmail only"}), 403
+    creds = creds_from_db()
+    if not creds: return jsonify({"error": "Not authenticated"}), 401
+    try:
+        query = request.args.get("q", "")
+        service = build("gmail", "v1", credentials=creds)
+        all_ids, page_token = [], None
+        while True:
+            params = {"userId": "me", "labelIds": ["INBOX"], "maxResults": 500}
+            if query: params["q"] = query
+            if page_token: params["pageToken"] = page_token
+            resp = service.users().messages().list(**params).execute()
+            all_ids += [m["id"] for m in resp.get("messages", [])]
+            page_token = resp.get("nextPageToken")
+            if not page_token: break
+        print(f"[IDs] {len(all_ids)} message IDs")
+        return jsonify({"ids": all_ids, "total": len(all_ids)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/emails/details", methods=["POST"])
+def get_email_details():
+    if not is_gmail():
+        return jsonify({"error": "Gmail only"}), 403
+    creds = creds_from_db()
+    if not creds: return jsonify({"error": "Not authenticated"}), 401
+    try:
+        ids = (request.json or {}).get("ids", [])[:200]
+        if not ids: return jsonify({"emails": []})
+
+        emails = []
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            futures = {executor.submit(fetch_single_gmail_metadata, creds, mid): mid
+                       for mid in ids}
+            for future in as_completed(futures):
+                result = future.result()
+                if result:
+                    emails.append(result)
+
+        id_order = {mid: i for i, mid in enumerate(ids)}
+        emails.sort(key=lambda e: id_order.get(e["id"], 999))
+
+        return jsonify({"emails": emails})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/emails/search")
+def search_emails():
+    if not is_gmail(): return jsonify({"error": "Gmail only"}), 403
+    creds = creds_from_db()
+    if not creds: return jsonify({"error": "Not authenticated"}), 401
+    try:
+        query = request.args.get("q", "")
+        service = build("gmail", "v1", credentials=creds)
+        all_ids, page_token = [], None
+        while True:
+            params = {"userId": "me", "labelIds": ["INBOX"], "maxResults": 500}
+            if query: params["q"] = query
+            if page_token: params["pageToken"] = page_token
+            resp = service.users().messages().list(**params).execute()
+            all_ids += [m["id"] for m in resp.get("messages", [])]
+            page_token = resp.get("nextPageToken")
+            if not page_token: break
+        return jsonify({"ids": all_ids, "total": len(all_ids)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+# ── IMAP email fetching ───────────────────────────────────────
+def _imap_creds_from_session():
+    """Look up the IMAP password (decrypted) for the current session user."""
+    u = session["user"]
+    row = store.get_user_by_id(u["id"])
+    password = store.get_decrypted_imap_password(app.secret_key, row)
+    return row["imap_host"], row["imap_port"], password
+
+
+@app.route("/imap/emails")
+def imap_get_emails():
+    if not is_imap(): return jsonify({"error": "IMAP mode only"}), 403
+    limit = min(int(request.args.get("limit", 50)), 500)
+    try:
+        host, port, password = _imap_creds_from_session()
+        mail = imaplib.IMAP4_SSL(host, port)
+        mail.login(session["user"]["email"], password)
+        mail.select("INBOX")
+
+        _, data = mail.search(None, "ALL")
+        all_ids = data[0].split() if data[0] else []
+        all_ids = list(reversed(all_ids))
+        total = len(all_ids)
+
+        slice_ids = all_ids[:limit]
+        emails = []
+        for imap_id in slice_ids:
+            try:
+                _, msg_data = mail.fetch(imap_id, "(RFC822.HEADER)")
+                raw = msg_data[0][1]
+                msg = emaillib.message_from_bytes(raw)
+                subj_raw = msg.get("Subject", "(No Subject)")
+                subj_parts = decode_header(subj_raw)
+                subject = ""
+                for part, enc in subj_parts:
+                    if isinstance(part, bytes):
+                        subject += part.decode(enc or "utf-8", errors="ignore")
+                    else:
+                        subject += str(part)
+                emails.append({
+                    "id": imap_id.decode(),
+                    "subject": subject or "(No Subject)",
+                    "from": msg.get("From", "Unknown"),
+                    "date": msg.get("Date", ""),
+                    "snippet": "",
+                    "source": "imap",
+                })
+            except Exception:
+                continue
+
+        mail.logout()
+        return jsonify({"emails": emails, "total": total, "all_count": total})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+# ── Analysis routes ───────────────────────────────────────────
+@app.route("/analyse/<email_id>", methods=["POST"])
+def analyse_email(email_id):
+    if is_guest(): return jsonify({"error": "Use /analyse/text"}), 403
+
+    try:
+        if is_imap():
+            host, port, password = _imap_creds_from_session()
+            mail = imaplib.IMAP4_SSL(host, port)
+            mail.login(session["user"]["email"], password)
+            mail.select("INBOX")
+            _, msg_data = mail.fetch(email_id.encode(), "(RFC822)")
+            raw = msg_data[0][1]
+            msg = emaillib.message_from_bytes(raw)
+
+            subj_raw = msg.get("Subject", "(No Subject)")
+            subj_parts = decode_header(subj_raw)
+            subject = ""
+            for part, enc in subj_parts:
+                if isinstance(part, bytes):
+                    subject += part.decode(enc or "utf-8", errors="ignore")
+                else:
+                    subject += str(part)
+
+            sender = msg.get("From", "Unknown")
+
+            body = ""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    ct = part.get_content_type()
+                    if ct == "text/plain":
+                        body = part.get_payload(decode=True).decode("utf-8", errors="ignore")
+                        break
+                    elif ct == "text/html" and not body:
+                        html = part.get_payload(decode=True).decode("utf-8", errors="ignore")
+                        body = re.sub(r"<[^>]+>", " ", html)
+            else:
+                payload = msg.get_payload(decode=True)
+                if payload:
+                    body = payload.decode("utf-8", errors="ignore")
+            mail.logout()
+
+        else:
+            creds = creds_from_db()
+            if not creds: return jsonify({"error": "Not authenticated"}), 401
+            service = build("gmail", "v1", credentials=creds)
+            m = service.users().messages().get(
+                userId="me", id=email_id, format="full").execute()
+            headers = {h["name"]: h["value"] for h in m["payload"].get("headers", [])}
+            subject = headers.get("Subject", "(No Subject)")
+            sender = headers.get("From", "Unknown")
+            body = extract_body(m["payload"])
+
+        urls = extract_urls(body)[:5]
+
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            ml_future = ex.submit(predict_email, subject, sender, body, [])
+            vt_future = ex.submit(check_urls_parallel, urls)
+            ml_result = ml_future.result()
+            url_results = vt_future.result()
+
+        analysis = ml_result
+        if url_results:
+            vt_malicious = sum(r.get("malicious", 0) for r in url_results
+                               if r.get("status") == "checked")
+            if vt_malicious > 0 and analysis["risk_score"] < 70:
+                analysis["risk_score"] = min(95, analysis["risk_score"] + 20)
+                analysis["risk_level"] = "HIGH"
+                analysis["explanation"] += f" VirusTotal flagged {vt_malicious} URL(s) as malicious."
+
+        analysis.update({"email_id": email_id, "subject": subject,
+                         "sender": sender, "url_results": url_results,
+                         "body": body[:3000]})
+        store.append_scan_result(session["user"]["id"], analysis.copy())
+        print(f"[Analyse] {analysis['risk_level']} ({analysis['risk_score']}) — {subject[:50]}")
+        return jsonify(analysis)
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/analyse/text", methods=["POST"])
+def analyse_text():
+    data = request.json or {}
+    subject = data.get("subject", "(No Subject)")
+    sender = data.get("sender", "Unknown")
+    body = data.get("body", "")
+    if not body: return jsonify({"error": "No body provided"}), 400
+    urls = extract_urls(body)[:5]
+    url_results = check_urls_parallel(urls)
+    analysis = predict_email(subject, sender, body, url_results)
+    analysis.update({"subject": subject, "sender": sender,
+                     "url_results": url_results, "body": body[:3000]})
+    if not is_guest() and "user" in session and session["user"].get("id"):
+        store.append_scan_result(session["user"]["id"], analysis.copy())
+        analysis["saved"] = True
+    else:
+        analysis["saved"] = False
+    return jsonify(analysis)
+
+
+@app.route("/analyse/bulk", methods=["POST"])
+def bulk_analyse():
+    if is_guest(): return jsonify({"error": "Not available in guest mode"}), 403
+    data = request.json or {}
+    email_ids = data.get("email_ids", [])[:50]
+    if not email_ids: return jsonify({"error": "No email IDs"}), 400
+
+    user_id = session["user"]["id"]
+
+    if not is_imap():
+        creds = creds_from_db()
+        if not creds: return jsonify({"error": "Not authenticated"}), 401
+
+        def fetch_gmail_full(eid):
+            try:
+                svc = build("gmail", "v1", credentials=creds)
+                m = svc.users().messages().get(
+                    userId="me", id=eid, format="full").execute()
+                headers = {h["name"]: h["value"] for h in m["payload"].get("headers", [])}
+                return {
+                    "id": eid,
+                    "subject": headers.get("Subject", "(No Subject)"),
+                    "sender": headers.get("From", "Unknown"),
+                    "body": extract_body(m["payload"]),
+                }
+            except Exception as e:
+                return {"id": eid, "error": str(e)}
+
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            fetched = list(ex.map(fetch_gmail_full, email_ids))
+
+    else:
+        host, port, password = _imap_creds_from_session()
+        mail = imaplib.IMAP4_SSL(host, port)
+        mail.login(session["user"]["email"], password)
+        mail.select("INBOX")
+        fetched = []
+        for eid in email_ids:
+            try:
+                _, msg_data = mail.fetch(eid.encode(), "(RFC822)")
+                raw = msg_data[0][1]
+                msg = emaillib.message_from_bytes(raw)
+                subj_raw = msg.get("Subject", "")
+                subj_parts = decode_header(subj_raw)
+                subject = "".join(
+                    p.decode(e or "utf-8", errors="ignore") if isinstance(p, bytes) else str(p)
+                    for p, e in subj_parts)
+                sender = msg.get("From", "Unknown")
+                body = ""
+                if msg.is_multipart():
+                    for part in msg.walk():
+                        if part.get_content_type() == "text/plain":
+                            body = part.get_payload(decode=True).decode("utf-8", errors="ignore")
+                            break
+                else:
+                    pl = msg.get_payload(decode=True)
+                    if pl: body = pl.decode("utf-8", errors="ignore")
+                fetched.append({"id": eid, "subject": subject, "sender": sender, "body": body})
+            except Exception as e:
+                fetched.append({"id": eid, "error": str(e)})
+        try: mail.logout()
+        except Exception: pass
+
+    all_urls = {}
+    for item in fetched:
+        if "error" not in item:
+            for url in extract_urls(item.get("body", ""))[:3]:
+                all_urls[url] = None
+
+    if all_urls:
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            url_futures = {ex.submit(check_url_virustotal, url): url
+                           for url in all_urls}
+            for future in as_completed(url_futures):
+                url = url_futures[future]
+                all_urls[url] = future.result()
+
+    results = []
+    for item in fetched:
+        if "error" in item:
+            results.append({"email_id": item["id"], "error": item["error"],
+                            "risk_level": "UNKNOWN"})
+            continue
+        try:
+            subject = item.get("subject", "(No Subject)")
+            sender = item.get("sender", "Unknown")
+            body = item.get("body", "")
+            urls = extract_urls(body)[:3]
+            url_results = [all_urls[u] for u in urls if u in all_urls and all_urls[u]]
+            analysis = predict_email(subject, sender, body, url_results)
+            analysis.update({"email_id": item["id"], "subject": subject,
+                             "sender": sender, "url_results": url_results})
+            store.append_scan_result(user_id, analysis.copy())
+            results.append(analysis)
+        except Exception as e:
+            results.append({"email_id": item["id"], "error": str(e),
+                            "risk_level": "UNKNOWN"})
+
+    print(f"[Bulk] Scanned {len(results)} emails, {len(all_urls)} unique URLs")
+    return jsonify({"results": results})
+
+
+@app.route("/feedback", methods=["POST"])
+def feedback():
+    data = request.json or {}
+    email_id = data.get("email_id")
+    label = data.get("label")
+    if not label or label not in ("safe", "scam"):
+        return jsonify({"error": "Invalid label"}), 400
+    try:
+        numeric_label = 1 if label == "scam" else 0
+        if not is_guest() and is_gmail():
+            try:
+                creds = creds_from_db()
+                if creds:
+                    service = build("gmail", "v1", credentials=creds)
+                    m = service.users().messages().get(
+                        userId="me", id=email_id, format="full").execute()
+                    headers = {h["name"]: h["value"] for h in m["payload"].get("headers", [])}
+                    subject = headers.get("Subject", "")
+                    sender = headers.get("From", "")
+                    body = extract_body(m["payload"])
+                    retrain_with_sample(f"{subject} {sender} {body}", numeric_label)
+            except Exception as e:
+                print(f"[Feedback] {e}")
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/history")
+def get_history():
+    if is_guest(): return jsonify({"history": [], "is_guest": True})
+    if "user" not in session: return jsonify({"error": "Not authenticated"}), 401
+    try:
+        user_id = session["user"].get("id")
+        if not user_id:
+            return jsonify({"history": [], "is_guest": False})
+        return jsonify({"history": store.load_user_history(user_id), "is_guest": False})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/history/clear", methods=["DELETE"])
+def clear_history():
+    if is_guest(): return jsonify({"error": "No history"}), 403
+    if "user" not in session: return jsonify({"error": "Not authenticated"}), 401
+    try:
+        user_id = session["user"].get("id")
+        if not user_id:
+            return jsonify({"error": "No user id in session"}), 400
+        store.clear_user_history(user_id)
+        return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/history/delete", methods=["DELETE"])
+def delete_history_items():
+    if is_guest(): return jsonify({"error": "No history"}), 403
+    if "user" not in session: return jsonify({"error": "Not authenticated"}), 401
+    try:
+        user_id = session["user"].get("id")
+        if not user_id:
+            return jsonify({"error": "No user id in session"}), 400
+        data = request.get_json(silent=True) or {}
+        ids = data.get("ids", [])
+        tss = data.get("timestamps", [])
+        if not ids and not tss:
+            return jsonify({"error": "No ids or timestamps provided"}), 400
+        removed = store.delete_history_items(user_id, email_ids=ids, timestamps=tss)
+        return jsonify({"success": True, "removed": removed})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/health")
+def health():
+    return jsonify({"status": "ok"})
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    debug = os.environ.get("FLASK_ENV", "production") != "production"
+    app.run(debug=debug, host="0.0.0.0", port=port)

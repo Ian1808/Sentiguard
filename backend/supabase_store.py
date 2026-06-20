@@ -1,0 +1,194 @@
+"""
+supabase_store.py
+──────────────────
+Replaces the old file-based storage (data/users/*.dat) with Supabase Postgres.
+
+All functions use the SERVICE ROLE key, so this module must only ever be
+imported and called from the backend — never expose the service role key
+to the frontend.
+"""
+import os
+import base64
+import hashlib
+from datetime import datetime, timezone
+
+from supabase import create_client, Client
+
+SUPABASE_URL = os.environ["SUPABASE_URL"]
+SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+
+# ── Encryption helpers (same XOR+base64 scheme as before, kept for
+#    at-rest protection of tokens/passwords even though Supabase already
+#    encrypts disks). Key is derived from SECRET_KEY. ─────────────────
+def _get_enc_key(secret_key: str) -> bytes:
+    return hashlib.sha256(secret_key.encode()).digest()
+
+
+def encrypt(secret_key: str, data: str) -> str:
+    if data is None:
+        return None
+    key = _get_enc_key(secret_key)
+    raw = data.encode("utf-8")
+    enc = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw))
+    return base64.b64encode(enc).decode()
+
+
+def decrypt(secret_key: str, data: str) -> str:
+    if data is None:
+        return None
+    key = _get_enc_key(secret_key)
+    raw = base64.b64decode(data.encode())
+    dec = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw))
+    return dec.decode("utf-8")
+
+
+# ── User upsert / lookup ───────────────────────────────────────────────
+def upsert_gmail_user(secret_key, email, name, picture,
+                       access_token, refresh_token, expiry_iso):
+    """Create or update a user row after a Google OAuth login."""
+    payload = {
+        "email": email.lower(),
+        "name": name,
+        "picture": picture,
+        "mode": "user",
+        "is_guest": False,
+        "google_access_token": encrypt(secret_key, access_token),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if refresh_token:
+        # Only overwrite refresh_token if Google actually sent a new one —
+        # Google only sends it on first consent, so don't blank it out
+        # on subsequent logins.
+        payload["google_refresh_token"] = encrypt(secret_key, refresh_token)
+    if expiry_iso:
+        payload["google_token_expiry"] = expiry_iso
+
+    existing = supabase.table("users").select("id").eq("email", email.lower()).execute()
+    if existing.data:
+        user_id = existing.data[0]["id"]
+        supabase.table("users").update(payload).eq("id", user_id).execute()
+    else:
+        payload["created_at"] = datetime.now(timezone.utc).isoformat()
+        res = supabase.table("users").insert(payload).execute()
+        user_id = res.data[0]["id"]
+    return get_user_by_id(user_id)
+
+
+def upsert_imap_user(secret_key, email, name, imap_host, imap_port, imap_password):
+    payload = {
+        "email": email.lower(),
+        "name": name,
+        "mode": "imap",
+        "is_guest": False,
+        "imap_host": imap_host,
+        "imap_port": imap_port,
+        "imap_password_enc": encrypt(secret_key, imap_password),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    existing = supabase.table("users").select("id").eq("email", email.lower()).execute()
+    if existing.data:
+        user_id = existing.data[0]["id"]
+        supabase.table("users").update(payload).eq("id", user_id).execute()
+    else:
+        payload["created_at"] = datetime.now(timezone.utc).isoformat()
+        res = supabase.table("users").insert(payload).execute()
+        user_id = res.data[0]["id"]
+    return get_user_by_id(user_id)
+
+
+def get_user_by_id(user_id):
+    res = supabase.table("users").select("*").eq("id", user_id).single().execute()
+    return res.data
+
+
+def get_user_by_email(email):
+    res = supabase.table("users").select("*").eq("email", email.lower()).execute()
+    return res.data[0] if res.data else None
+
+
+def get_decrypted_google_tokens(secret_key, user_row):
+    """Returns (access_token, refresh_token) decrypted, or (None, None)."""
+    if not user_row:
+        return None, None
+    access = decrypt(secret_key, user_row.get("google_access_token"))
+    refresh = decrypt(secret_key, user_row.get("google_refresh_token"))
+    return access, refresh
+
+
+def get_decrypted_imap_password(secret_key, user_row):
+    if not user_row:
+        return None
+    return decrypt(secret_key, user_row.get("imap_password_enc"))
+
+
+def update_google_access_token(secret_key, user_id, new_access_token, expiry_iso=None):
+    """Call this after refreshing an expired Google access token."""
+    payload = {
+        "google_access_token": encrypt(secret_key, new_access_token),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if expiry_iso:
+        payload["google_token_expiry"] = expiry_iso
+    supabase.table("users").update(payload).eq("id", user_id).execute()
+
+
+# ── Scan history (replaces load_user_history / save_user_history) ─────
+def append_scan_result(user_id, result: dict):
+    """Insert one scan result. Mirrors old append_scan_result's de-dupe-by-email_id
+    behaviour by deleting any prior row with the same email_id for this user first."""
+    email_id = result.get("email_id")
+    try:
+        if email_id:
+            supabase.table("scan_history").delete() \
+                .eq("user_id", user_id).eq("email_id", email_id).execute()
+        supabase.table("scan_history").insert({
+            "user_id": user_id,
+            "email_id": email_id,
+            "result": result,
+        }).execute()
+    except Exception as e:
+        print(f"[History] Append error: {e}")
+
+
+def load_user_history(user_id, limit=500):
+    try:
+        res = supabase.table("scan_history") \
+            .select("result, created_at") \
+            .eq("user_id", user_id) \
+            .order("created_at", desc=True) \
+            .limit(limit) \
+            .execute()
+        history = []
+        for row in res.data:
+            item = row["result"]
+            item.setdefault("ts", row["created_at"])
+            history.append(item)
+        return history
+    except Exception as e:
+        print(f"[History] Load error: {e}")
+        return []
+
+
+def clear_user_history(user_id):
+    supabase.table("scan_history").delete().eq("user_id", user_id).execute()
+
+
+def delete_history_items(user_id, email_ids=None, timestamps=None):
+    email_ids = email_ids or []
+    timestamps = timestamps or []
+    removed = 0
+    if email_ids:
+        res = supabase.table("scan_history").delete() \
+            .eq("user_id", user_id).in_("email_id", email_ids).execute()
+        removed += len(res.data or [])
+    # Timestamps map to created_at on individual rows — fall back lookup if needed
+    if timestamps:
+        res = supabase.table("scan_history").select("id, created_at") \
+            .eq("user_id", user_id).execute()
+        ids_to_delete = [r["id"] for r in res.data if r["created_at"] in timestamps]
+        if ids_to_delete:
+            res2 = supabase.table("scan_history").delete().in_("id", ids_to_delete).execute()
+            removed += len(res2.data or [])
+    return removed

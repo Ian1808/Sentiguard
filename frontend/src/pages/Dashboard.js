@@ -1,0 +1,519 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import axios from 'axios';
+import { API } from '../utils/api';
+import {
+  Mail, BarChart2, LogOut, RefreshCw, Menu, X,
+  Search, Zap, Download, Trash2, Loader, Info, Server
+} from 'lucide-react';
+import EmailList from '../components/EmailList';
+import AnalysisPanel from '../components/AnalysisPanel';
+import DashboardStats from '../components/DashboardStats';
+import AboutPage from './AboutPage';
+import { exportPDF } from '../utils/exportPDF';
+
+// ── Simple hook to detect mobile ──────────────────────────────
+function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', handler);
+    return () => window.removeEventListener('resize', handler);
+  }, []);
+  return isMobile;
+}
+
+export default function Dashboard({ user, setUser, mode }) {
+  const isMobile = useIsMobile();
+  const isImap = mode === 'imap';
+  const isGmail = mode === 'user';
+
+  const [allIds, setAllIds] = useState([]);
+  const [totalIds, setTotalIds] = useState(0);
+  const [idsLoading, setIdsLoading] = useState(true);
+  const [emails, setEmails] = useState([]);
+  const [emailsLoading, setEmailsLoading] = useState(false);
+  const [showCount, setShowCount] = useState(50);
+  const sliderTimer = useRef(null);
+
+  const [filterQuery, setFilterQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [selected, setSelected] = useState(null);
+  const [analysis, setAnalysis] = useState(null);
+  const [analysing, setAnalysing] = useState(false);
+  const [error, setError] = useState(null);
+  const [scanHistory, setScanHistory] = useState([]);
+  const [riskBadges, setRiskBadges] = useState({});
+  const [totalScans, setTotalScans] = useState(0);
+
+  const [bulkScanning, setBulkScanning] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
+  const bulkCancelRef = useRef(false);
+
+  const [view, setView] = useState('inbox');
+  const [sidebarOpen, setSidebarOpen] = useState(!isMobile); // closed by default on mobile
+  // On mobile: show analysis panel when email selected
+  const [mobilePanel, setMobilePanel] = useState('list'); // 'list' | 'analysis'
+
+  useEffect(() => { fetchAllIds(); loadHistory(); }, []);
+  // Close sidebar when switching to mobile
+  useEffect(() => { if (isMobile) setSidebarOpen(false); }, [isMobile]);
+
+  const fetchAllIds = async (gmailQ = '') => {
+    setIdsLoading(true);
+    setEmails([]); setAllIds([]); setShowCount(50);
+    try {
+      if (isImap) {
+        const r = await axios.get(`${API}/imap/emails?limit=500`);
+        const fetched = r.data.emails || [];
+        setAllIds(fetched.map(e => e.id));
+        setTotalIds(r.data.total || fetched.length);
+        setEmails(fetched);
+        setShowCount(Math.min(50, fetched.length));
+      } else {
+        const endpoint = gmailQ
+          ? `${API}/emails/search?q=${encodeURIComponent(gmailQ)}`
+          : `${API}/emails/ids`;
+        const r = await axios.get(endpoint);
+        const ids = r.data.ids || [];
+        setAllIds(ids);
+        setTotalIds(ids.length);
+        setShowCount(Math.min(50, ids.length));
+      }
+    } catch (e) { console.error(e); }
+    finally { setIdsLoading(false); }
+  };
+
+  const fetchEmailDetails = useCallback(async (ids, count) => {
+    if (isImap) return;
+    const slice = ids.slice(0, count);
+    if (!slice.length) { setEmails([]); return; }
+    setEmailsLoading(true);
+    try {
+      const r = await axios.post(`${API}/emails/details`, { ids: slice });
+      setEmails(r.data.emails || []);
+    } catch (e) { console.error(e); }
+    finally { setEmailsLoading(false); }
+  }, [isImap]);
+
+  useEffect(() => {
+    if (idsLoading || !allIds.length || isImap) return;
+    if (sliderTimer.current) clearTimeout(sliderTimer.current);
+    sliderTimer.current = setTimeout(() => fetchEmailDetails(allIds, showCount), 300);
+    return () => clearTimeout(sliderTimer.current);
+  }, [showCount, allIds, idsLoading, fetchEmailDetails, isImap]);
+
+  const loadHistory = async () => {
+    try {
+      const r = await axios.get(`${API}/history`);
+      const hist = r.data.history || [];
+      setScanHistory(hist);
+      setTotalScans(hist.length);
+      const badges = {};
+      hist.forEach(h => { if (h.email_id) badges[h.email_id] = h.risk_level; });
+      setRiskBadges(badges);
+    } catch (e) { console.error(e); }
+  };
+
+  const imapVisible = isImap ? emails.slice(0, showCount) : null;
+  const visibleEmails = filterQuery
+    ? (isImap ? imapVisible : emails).filter(e => {
+      const q = filterQuery.toLowerCase();
+      return e.subject?.toLowerCase().includes(q) || e.from?.toLowerCase().includes(q) || e.snippet?.toLowerCase().includes(q);
+    })
+    : (isImap ? imapVisible : emails);
+
+  const handleSelect = async (email) => {
+    setSelected(email);
+    setError(null);
+    if (isMobile) setMobilePanel('analysis');
+
+    // Show cached result immediately if already scanned
+    const cached = scanHistory.find(h => h.email_id === email.id);
+    if (cached) {
+      setAnalysis(cached);
+      setAnalysing(false);
+      return;
+    }
+
+    // Not yet scanned — clear panel, show spinner, fetch
+    setAnalysis(null);
+    setAnalysing(true);
+    try {
+      const r = await axios.post(`${API}/analyse/${email.id}`);
+      if (r.data.error) { setError(r.data.error); return; }
+      setAnalysis(r.data);
+      setRiskBadges(prev => ({ ...prev, [email.id]: r.data.risk_level }));
+      setScanHistory(prev => {
+        const entry = { ...r.data, subject: email.subject, sender: email.from, ts: Date.now() };
+        const updated = [entry, ...prev.filter(h => h.email_id !== email.id)].slice(0, 500);
+        setTotalScans(updated.length);
+        return updated;
+      });
+    } catch (e) { setError(e.response?.data?.error || e.message); }
+    finally { setAnalysing(false); }
+  };
+
+  const handleBulkScan = async () => {
+    const unscanned = (visibleEmails || []).filter(e => !riskBadges[e.id]);
+    if (!unscanned.length) { alert('All visible emails already scanned!'); return; }
+    bulkCancelRef.current = false;
+    setBulkScanning(true);
+    setBulkProgress({ done: 0, total: unscanned.length });
+    for (let i = 0; i < unscanned.length; i++) {
+      if (bulkCancelRef.current) break;
+      try {
+        const r = await axios.post(`${API}/analyse/${unscanned[i].id}`);
+        if (!r.data.error) {
+          setRiskBadges(prev => ({ ...prev, [unscanned[i].id]: r.data.risk_level }));
+          setScanHistory(prev => {
+            const entry = { ...r.data, subject: unscanned[i].subject, sender: unscanned[i].from, ts: Date.now() };
+            const updated = [entry, ...prev.filter(h => h.email_id !== unscanned[i].id)].slice(0, 500);
+            setTotalScans(updated.length);
+            return updated;
+          });
+        }
+      } catch (_) { }
+      setBulkProgress({ done: i + 1, total: unscanned.length });
+    }
+    setBulkScanning(false);
+  };
+
+  const handleClearHistory = async () => {
+    if (!window.confirm('Clear all scan history? This cannot be undone.')) return;
+    await axios.delete(`${API}/history/clear`);
+    setScanHistory([]); setRiskBadges({}); setTotalScans(0);
+  };
+
+  const handleDeleteItems = async (ids, timestamps) => {
+    try {
+      await axios.delete(`${API}/history/delete`, {
+        data: { ids: ids || [], timestamps: timestamps || [] }
+      });
+      setScanHistory(prev => prev.filter(h =>
+        !ids?.includes(h.email_id) && !timestamps?.includes(h.ts)
+      ));
+    } catch (err) {
+      console.error('Delete items error:', err);
+    }
+  };
+
+  const handleLogout = async () => {
+    await axios.get(`${API}/auth/logout`);
+    setUser(null); window.location.href = '/';
+  };
+
+  const unscannedCount = (visibleEmails || []).filter(e => !riskBadges[e.id]).length;
+  const maxSlider = isImap ? emails.length : totalIds;
+  const ModeIcon = isImap ? Server : Mail;
+
+  return (
+    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg-base)' }}>
+
+      {/* ── Mobile sidebar overlay ── */}
+      {isMobile && sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 199 }} />
+      )}
+
+      {/* ── Sidebar ── */}
+      <aside style={{
+        width: sidebarOpen ? 260 : 0,
+        minWidth: sidebarOpen ? 260 : 0,
+        position: isMobile ? 'fixed' : 'relative',
+        top: isMobile ? 0 : 'auto',
+        bottom: isMobile ? 0 : 'auto',
+        left: isMobile ? 0 : 'auto',
+        zIndex: isMobile ? 200 : 'auto',
+        background: 'var(--bg-surface)', borderRight: '1px solid var(--bg-border)',
+        display: 'flex', flexDirection: 'column', transition: 'all 0.25s', overflow: 'hidden',
+        boxShadow: isMobile && sidebarOpen ? '4px 0 24px rgba(0,0,0,0.5)' : 'none',
+      }}>
+        {/* Logo + close */}
+        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--bg-border)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ width: 30, height: 30, background: '#1e1b4b', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 0 1px rgba(99,102,241,0.4)' }}>
+            <svg width="18" height="18" viewBox="0 0 44 44" fill="none">
+              <circle cx="22" cy="22" r="20" stroke="#6366f1" strokeWidth="0.8" strokeDasharray="3 5" opacity="0.5" />
+              <path d="M10 22 Q22 12 34 22 Q22 32 10 22Z" fill="none" stroke="#a5b4fc" strokeWidth="1.5" />
+              <circle cx="22" cy="22" r="6" fill="#4f46e5" stroke="#818cf8" strokeWidth="1" />
+              <circle cx="22" cy="22" r="2.5" fill="#1e1b4b" />
+              <circle cx="24" cy="20" r="1.2" fill="#e0e7ff" opacity="0.85" />
+              <circle cx="29" cy="15" r="1.5" fill="#34d399" opacity="0.9" />
+            </svg>
+          </div>
+          <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text-primary)', flex: 1 }}>SentiGuard</span>
+          {isMobile && (
+            <button onClick={() => setSidebarOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <X size={18} />
+            </button>
+          )}
+        </div>
+
+        {/* User */}
+        <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--bg-border)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--accent-glow)', border: '1px solid var(--accent-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            {user.picture ? <img src={user.picture} alt="" style={{ width: 32, height: 32, borderRadius: 9 }} /> : <ModeIcon size={15} color="var(--accent)" />}
+          </div>
+          <div style={{ overflow: 'hidden' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--text-primary)' }}>{user.name}</div>
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.email}</div>
+          </div>
+        </div>
+
+        {/* Mailbox stats */}
+        <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span className="section-label">Mailbox</span>
+            <button onClick={() => fetchAllIds(searchQuery)}
+              style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, fontWeight: 500 }}
+              onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent-border)'; e.currentTarget.style.background = 'var(--accent-glow)'; }}
+              onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--bg-border)'; e.currentTarget.style.background = 'var(--bg-elevated)'; }}>
+              <RefreshCw size={12} /> Refresh
+            </button>
+          </div>
+          {idsLoading ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-muted)' }}>
+              <Loader size={11} style={{ animation: 'spin 1s linear infinite' }} /> Loading…
+            </div>
+          ) : (
+            <div className="stat-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {[
+                { label: 'Total', val: totalIds.toLocaleString(), color: 'var(--text-primary)' },
+                { label: 'Showing', val: Math.min(showCount, maxSlider), color: 'var(--accent-light)' },
+                { label: 'Scanned', val: Object.keys(riskBadges).length, color: 'var(--green)' },
+                { label: 'Saved', val: totalScans, color: 'var(--accent-light)' },
+              ].map(({ label, val, color }) => (
+                <div key={label} style={{ background: 'var(--bg-elevated)', borderRadius: 6, padding: '6px 8px', border: '1px solid var(--bg-border)' }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color, lineHeight: 1 }}>{val}</div>
+                  <div style={{ fontSize: 9, color: 'var(--text-muted)', marginTop: 2 }}>{label}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Slider */}
+        {!idsLoading && maxSlider > 0 && (
+          <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span className="section-label">Show Emails</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-light)' }}>{Math.min(showCount, maxSlider)}/{maxSlider.toLocaleString()}</span>
+            </div>
+            <input type="range" min={1} max={maxSlider} value={Math.min(showCount, maxSlider)}
+              onChange={e => setShowCount(Number(e.target.value))}
+              style={{ width: '100%', marginBottom: 6 }} />
+            {/* ─ + buttons */}
+            <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+              <button onClick={() => setShowCount(c => Math.max(1, c - 10))}
+                style={{ flex: '0 0 28px', height: 26, borderRadius: 5, border: '1px solid var(--bg-border)', background: 'var(--bg-elevated)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>−</button>
+              <input type="number" min={1} max={maxSlider} value={Math.min(showCount, maxSlider)}
+                onChange={e => { const v = parseInt(e.target.value) || 1; setShowCount(Math.max(1, Math.min(v, maxSlider))); }}
+                style={{ flex: 1, textAlign: 'center', padding: '3px 6px', fontSize: 12, fontWeight: 600, color: 'var(--accent-light)', background: 'var(--bg-elevated)', border: '1px solid var(--accent-border)', borderRadius: 5 }} />
+              <button onClick={() => setShowCount(c => Math.min(maxSlider, c + 10))}
+                style={{ flex: '0 0 28px', height: 26, borderRadius: 5, border: '1px solid var(--bg-border)', background: 'var(--bg-elevated)', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>+</button>
+            </div>
+            {/* Dynamic quick-select buttons based on mailbox size */}
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {(() => {
+                // Generate up to 5 sensible breakpoints for this mailbox size
+                const steps = [];
+                if (maxSlider <= 50) { /* just use All */ }
+                else if (maxSlider <= 200) { steps.push(25, 50, 100); }
+                else if (maxSlider <= 500) { steps.push(50, 100, 250); }
+                else if (maxSlider <= 1000) { steps.push(50, 100, 250, 500); }
+                else if (maxSlider <= 2000) { steps.push(100, 250, 500, 1000); }
+                else { steps.push(100, 500, 1000, Math.round(maxSlider / 2)); }
+                // Filter to only those <= maxSlider, dedupe, add All
+                const btns = [...new Set(steps.filter(n => n < maxSlider))];
+                btns.push(maxSlider); // always include All
+                return btns.map(n => (
+                  <button key={n} onClick={() => setShowCount(n)}
+                    style={{
+                      flex: 1, minWidth: 30, padding: '4px 2px', borderRadius: 5, cursor: 'pointer',
+                      border: `1px solid ${showCount === n ? 'var(--accent)' : 'var(--bg-border)'}`,
+                      background: showCount === n ? 'var(--accent-glow)' : 'transparent',
+                      color: showCount === n ? 'var(--accent-light)' : 'var(--text-muted)',
+                      fontSize: 9, fontWeight: 600
+                    }}>
+                    {n === maxSlider ? 'All' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n}
+                  </button>
+                ));
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* Nav */}
+        <nav style={{ flex: 1, padding: '6px' }}>
+          {[
+            { id: 'inbox', label: 'Inbox Scanner', icon: <Mail size={14} /> },
+            { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={14} /> },
+            { id: 'about', label: 'About', icon: <Info size={14} /> },
+          ].map(item => (
+            <button key={item.id} onClick={() => { setView(item.id); if (isMobile) setSidebarOpen(false); }}
+              style={{
+                width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '9px 10px', borderRadius: 7, border: 'none', cursor: 'pointer', marginBottom: 2,
+                background: view === item.id ? 'var(--accent-glow)' : 'transparent',
+                color: view === item.id ? 'var(--accent-light)' : 'var(--text-muted)',
+                fontSize: 13, fontWeight: view === item.id ? 600 : 400,
+                borderLeft: view === item.id ? '2px solid var(--accent)' : '2px solid transparent',
+              }}>
+              {item.icon} {item.label}
+              {item.id === 'stats' && totalScans > 0 && (
+                <span style={{ marginLeft: 'auto', background: 'var(--accent-glow)', color: 'var(--accent-light)', borderRadius: 99, fontSize: 9, padding: '1px 6px', fontWeight: 700, border: '1px solid var(--accent-border)' }}>{totalScans}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        {/* Actions */}
+        <div style={{ padding: '6px', borderTop: '1px solid var(--bg-border)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <button className="btn btn-secondary" onClick={() => exportPDF(scanHistory, user)} disabled={!scanHistory.length}
+            style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--accent-light)', opacity: scanHistory.length ? 1 : 0.4 }}>
+            <Download size={12} /> Export PDF
+          </button>
+          <button className="btn btn-secondary" onClick={handleClearHistory} disabled={!scanHistory.length}
+            style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--red)', opacity: scanHistory.length ? 1 : 0.4 }}>
+            <Trash2 size={12} /> Clear History
+          </button>
+          <button className="btn btn-secondary" onClick={handleLogout}
+            style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--red)' }}>
+            <LogOut size={12} /> Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* ── Main ── */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+
+        {/* Top bar */}
+        <header style={{ padding: '0 12px', height: 50, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--bg-border)', background: 'var(--bg-surface)', flexShrink: 0 }}>
+          <button onClick={() => setSidebarOpen(o => !o)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0 }}>
+            <Menu size={18} />
+          </button>
+
+          {/* Mobile: back button when viewing analysis */}
+          {isMobile && view === 'inbox' && mobilePanel === 'analysis' && (
+            <button onClick={() => setMobilePanel('list')}
+              style={{ background: 'none', border: 'none', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              ← Back
+            </button>
+          )}
+
+          <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : 'ℹ️ About'}
+          </span>
+
+          {totalScans > 0 && view === 'inbox' && !isMobile && (
+            <span className="badge badge-accent">{totalScans} scanned</span>
+          )}
+
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+            {view === 'inbox' && (
+              <>
+                {/* Search — hidden on mobile, shown via icon */}
+                {isGmail && !isMobile && (
+                  <form onSubmit={e => { e.preventDefault(); fetchAllIds(searchQuery); }} style={{ display: 'flex', gap: 5 }}>
+                    <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
+                      placeholder="from:, subject:…"
+                      style={{ width: 180, padding: '5px 10px', fontSize: 12 }} />
+                    <button type="submit" className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 11 }}>
+                      <Search size={11} />
+                    </button>
+                  </form>
+                )}
+                {bulkScanning ? (
+                  <button onClick={() => bulkCancelRef.current = true} className="btn btn-secondary"
+                    style={{ fontSize: 11, padding: '5px 10px', color: 'var(--red)' }}>
+                    ✕ {!isMobile && `Stop (${bulkProgress.done}/${bulkProgress.total})`}
+                  </button>
+                ) : (
+                  <button onClick={handleBulkScan} disabled={idsLoading || unscannedCount === 0} className="btn btn-secondary"
+                    style={{ fontSize: 11, padding: '5px 10px', color: 'var(--yellow)', opacity: unscannedCount ? 1 : 0.4 }}>
+                    <Zap size={11} />{!isMobile && ` Scan (${unscannedCount})`}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Filter bar */}
+        {view === 'inbox' && (!isMobile || mobilePanel === 'list') && (
+          <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--bg-border)', background: 'var(--bg-base)', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Search size={11} color="var(--text-muted)" />
+            <input value={filterQuery} onChange={e => setFilterQuery(e.target.value)}
+              placeholder="Filter by subject, sender…"
+              style={{ flex: 1, background: 'transparent', border: 'none', padding: '0', fontSize: 12, outline: 'none' }} />
+            {filterQuery && <button onClick={() => setFilterQuery('')} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 11 }}>✕</button>}
+            {bulkScanning && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <div style={{ width: 60, height: 3, background: 'var(--bg-border)', borderRadius: 99, overflow: 'hidden' }}>
+                  <div style={{ height: '100%', width: `${(bulkProgress.done / bulkProgress.total) * 100}%`, background: 'var(--yellow)' }} />
+                </div>
+                <span style={{ fontSize: 10, color: 'var(--yellow)' }}>{bulkProgress.done}/{bulkProgress.total}</span>
+              </div>
+            )}
+            {!isMobile && (
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap', marginLeft: 'auto' }}>
+                {(visibleEmails || []).length} shown · {totalIds.toLocaleString()} total
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Content */}
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', minWidth: 0 }}>
+          {view === 'about' ? <AboutPage /> : view === 'stats' ? (
+            <DashboardStats scanHistory={scanHistory} onClear={handleClearHistory} onDeleteItems={handleDeleteItems} />
+          ) : (
+            <>
+              {/* Email list — hidden on mobile when viewing analysis */}
+              {(!isMobile || mobilePanel === 'list') && (
+                <div style={{
+                  width: isMobile ? '100%' : 330,
+                  borderRight: isMobile ? 'none' : '1px solid var(--bg-border)',
+                  borderBottom: isMobile ? '1px solid var(--bg-border)' : 'none',
+                  overflowY: 'auto', background: 'var(--bg-base)', flexShrink: 0,
+                }}>
+                  <EmailList emails={visibleEmails || []} loading={idsLoading || (emailsLoading && emails.length === 0)}
+                    selected={selected} onSelect={handleSelect} riskBadges={riskBadges}
+                    bulkScanning={bulkScanning} bulkProgress={bulkProgress}
+                    totalIds={totalIds} emailsLoading={emailsLoading} />
+                </div>
+              )}
+              {/* Analysis panel — full screen on mobile when selected */}
+              {(!isMobile || mobilePanel === 'analysis') && (
+                <div style={{ flex: 1, overflowY: 'auto', background: 'var(--bg-base)', minWidth: 0 }}>
+                  <AnalysisPanel email={selected} analysis={analysis} analysing={analysing} error={error}
+                    onFeedback={(id, label) => console.log('Feedback:', id, label)} />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* ── Mobile bottom nav ── */}
+        {isMobile && (
+          <nav style={{ display: 'flex', borderTop: '1px solid var(--bg-border)', background: 'var(--bg-surface)', flexShrink: 0 }}>
+            {[
+              { id: 'inbox', label: 'Inbox', icon: <Mail size={18} /> },
+              { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={18} /> },
+              { id: 'about', label: 'About', icon: <Info size={18} /> },
+            ].map(item => (
+              <button key={item.id} onClick={() => { setView(item.id); setMobilePanel('list'); }}
+                style={{
+                  flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: '10px 0', background: 'none', border: 'none', cursor: 'pointer',
+                  color: view === item.id ? 'var(--accent-light)' : 'var(--text-muted)',
+                  borderTop: view === item.id ? '2px solid var(--accent)' : '2px solid transparent',
+                }}>
+                {item.icon}
+                <span style={{ fontSize: 10, fontWeight: view === item.id ? 600 : 400 }}>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        )}
+      </div>
+    </div>
+  );
+}

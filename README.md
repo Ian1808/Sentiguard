@@ -1,0 +1,101 @@
+# SentiGuard — Vercel + Supabase migration
+
+This is your SentiGuard app restructured for:
+- **Frontend** → Vercel (static React build)
+- **Backend** → Railway or Render (Flask, unchanged in shape — still long-running, still uses threads for IMAP/Gmail/VirusTotal)
+- **Database** → Supabase Postgres (replaces the old `data/users/*.dat` files)
+
+The Flask app itself is **not** rewritten as Vercel serverless functions. It still uses background threads (`ThreadPoolExecutor`) for parallel Gmail/IMAP/VirusTotal fetching, which doesn't fit Vercel's short-lived function model well. Railway/Render run it exactly like before, just talking to Supabase instead of local disk.
+
+## What changed vs your original code
+
+| Before | Now |
+|---|---|
+| `data/users/<hash>.dat` files | `users` + `scan_history` tables in Supabase |
+| `session["credentials"]` holds raw Google tokens | Tokens stored encrypted in Supabase `users` table, looked up by `user_id` in session |
+| IMAP password stored in session only | Stored encrypted in Supabase, looked up by `user_id` |
+| Flask serves the React build (`serve_react`) | Removed — Vercel serves the frontend independently |
+| Frontend calls same-origin API | Frontend calls `REACT_APP_API_URL` (your Railway/Render URL), with `axios.defaults.withCredentials = true` for cross-origin cookies |
+
+`ml_predictor.py` and the `.pkl` models are untouched — same ML logic, same files, just travel with the backend deploy.
+
+## 1. Set up Supabase
+
+1. Create a project at supabase.com.
+2. Open SQL Editor → New Query → paste the contents of `supabase/schema.sql` → Run.
+3. Go to Project Settings → API and copy:
+   - `Project URL` → `SUPABASE_URL`
+   - `service_role` key (NOT the anon key) → `SUPABASE_SERVICE_ROLE_KEY`
+
+The service role key bypasses Row Level Security and must only ever live in your backend's environment variables — never in the frontend.
+
+## 2. Deploy the backend (Railway example)
+
+1. Push this repo to GitHub.
+2. railway.app → New Project → Deploy from GitHub → select the repo, set the root directory to `backend/`.
+3. Railway auto-detects Python. Set the start command:
+   ```
+   gunicorn --bind 0.0.0.0:$PORT app:app
+   ```
+4. Add environment variables (copy from `backend/.env.example`):
+   - `SECRET_KEY` (generate one: `python -c "import secrets; print(secrets.token_hex(32))"`)
+   - `FLASK_ENV=production`
+   - `FRONTEND_URL` (you'll fill this in after step 3, once you have the Vercel URL)
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+   - `VIRUSTOTAL_API_KEY`
+   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
+5. Deploy. Note the generated URL, e.g. `https://sentiguard-backend.up.railway.app`.
+
+(Render works the same way — "Web Service" instead of a Railway project, same start command and env vars.)
+
+## 3. Deploy the frontend (Vercel)
+
+1. vercel.com → New Project → import the same GitHub repo → set root directory to `frontend/`.
+2. Framework preset: Create React App (auto-detected).
+3. Add environment variable:
+   - `REACT_APP_API_URL` = your Railway/Render backend URL from step 2 (no trailing slash)
+4. Deploy. Note the generated URL, e.g. `https://sentiguard.vercel.app`.
+
+## 4. Wire the two together
+
+1. Back in Railway/Render, set `FRONTEND_URL` to your Vercel URL and redeploy (or just restart — Flask reads it at startup for CORS).
+2. If you'll use Vercel preview deployments too, add their pattern to `EXTRA_CORS_ORIGINS` (comma-separated, no trailing slash), e.g.:
+   ```
+   EXTRA_CORS_ORIGINS=https://sentiguard-git-feature-branch.vercel.app
+   ```
+3. In Google Cloud Console → Credentials → your OAuth client → Authorized redirect URIs, add:
+   ```
+   https://your-backend.up.railway.app/oauth/callback
+   ```
+   (Remove the old localhost one once you're done testing, or keep both.)
+
+## 5. Test end to end
+
+- Visit your Vercel URL → "Sign in with Google" should redirect to Google, then back to `/dashboard` on your Vercel domain, with the session cookie set for the Railway domain.
+- Try IMAP login with a non-Gmail account.
+- Run a scan, then check Supabase → Table Editor → `scan_history` to confirm rows are landing there.
+- Check `users` table — Google/IMAP credentials should appear as long encrypted strings, not plaintext.
+
+## Local development
+
+Backend:
+```bash
+cd backend
+cp .env.example .env   # fill in real values
+pip install -r requirements.txt
+python app.py
+```
+
+Frontend:
+```bash
+cd frontend
+cp .env.example .env.local   # REACT_APP_API_URL=http://localhost:5000
+npm install
+npm start
+```
+
+## Notes / things to double check before going live
+
+- **Cookie domain**: Railway/Render and Vercel are different domains, so this relies on third-party cookies (`SameSite=None; Secure`) working in the browser. Most browsers still allow this for a direct user-initiated flow, but Safari/Firefox are tightening third-party cookie rules over time. If you hit login issues, the longer-term fix is switching to a JWT-in-localStorage or Supabase Auth session model instead of Flask cookies — happy to do that next if it becomes a problem.
+- **`.pkl` model size**: your `ml/models` folder is ~20MB. That's fine for Railway/Render (no hard limit), just flagging it's not nothing.
+- **Old `data/` folder**: no longer used. Once you've confirmed Supabase has your data, you can delete it from this deploy (kept out of this restructured copy already).
