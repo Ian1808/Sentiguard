@@ -26,6 +26,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const isMobile = useIsMobile();
   const isImap = mode === 'imap';
   const isGmail = mode === 'user';
+  const isOutlook = mode === 'outlook';
 
   const [allIds, setAllIds] = useState([]);
   const [totalIds, setTotalIds] = useState(0);
@@ -412,7 +413,7 @@ export default function Dashboard({ user, setUser, mode }) {
             {view === 'inbox' && (
               <>
                 {/* Search — hidden on mobile, shown via icon */}
-                {isGmail && !isMobile && (
+                {(isGmail || isOutlook) && !isMobile && (
                   <form onSubmit={e => { e.preventDefault(); fetchAllIds(searchQuery); }} style={{ display: 'flex', gap: 5 }}>
                     <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
                       placeholder="from:, subject:…"

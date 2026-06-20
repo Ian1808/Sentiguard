@@ -134,6 +134,53 @@ def update_google_access_token(secret_key, user_id, new_access_token, expiry_iso
     supabase.table("users").update(payload).eq("id", user_id).execute()
 
 
+def upsert_microsoft_user(secret_key, email, name, access_token, refresh_token, expiry_iso):
+    """Create or update a user row after a Microsoft OAuth login (Outlook/Hotmail/Live)."""
+    payload = {
+        "email": email.lower(),
+        "name": name,
+        "mode": "outlook",
+        "is_guest": False,
+        "ms_access_token": encrypt(secret_key, access_token),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if refresh_token:
+        payload["ms_refresh_token"] = encrypt(secret_key, refresh_token)
+    if expiry_iso:
+        payload["ms_token_expiry"] = expiry_iso
+
+    existing = supabase.table("users").select("id").eq("email", email.lower()).execute()
+    if existing.data:
+        user_id = existing.data[0]["id"]
+        supabase.table("users").update(payload).eq("id", user_id).execute()
+    else:
+        payload["created_at"] = datetime.now(timezone.utc).isoformat()
+        res = supabase.table("users").insert(payload).execute()
+        user_id = res.data[0]["id"]
+    return get_user_by_id(user_id)
+
+
+def get_decrypted_ms_tokens(secret_key, user_row):
+    """Returns (access_token, refresh_token) decrypted, or (None, None)."""
+    if not user_row:
+        return None, None
+    access = decrypt(secret_key, user_row.get("ms_access_token"))
+    refresh = decrypt(secret_key, user_row.get("ms_refresh_token"))
+    return access, refresh
+
+
+def update_ms_access_token(secret_key, user_id, new_access_token, new_refresh_token=None, expiry_iso=None):
+    payload = {
+        "ms_access_token": encrypt(secret_key, new_access_token),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if new_refresh_token:
+        payload["ms_refresh_token"] = encrypt(secret_key, new_refresh_token)
+    if expiry_iso:
+        payload["ms_token_expiry"] = expiry_iso
+    supabase.table("users").update(payload).eq("id", user_id).execute()
+
+
 # ── Scan history (replaces load_user_history / save_user_history) ─────
 def append_scan_result(user_id, result: dict):
     """Insert one scan result. Mirrors old append_scan_result's de-dupe-by-email_id

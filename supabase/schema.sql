@@ -21,6 +21,11 @@ create table if not exists public.users (
   imap_port             integer,
   imap_password_enc     text,
 
+  -- Microsoft OAuth (Outlook/Hotmail/Live) — encrypted before insert
+  ms_access_token       text,
+  ms_refresh_token      text,
+  ms_token_expiry       timestamptz,
+
   created_at            timestamptz default now(),
   updated_at            timestamptz default now()
 );

@@ -29,6 +29,28 @@ The Flask app itself is **not** rewritten as Vercel serverless functions. It sti
 
 The service role key bypasses Row Level Security and must only ever live in your backend's environment variables — never in the frontend.
 
+## 1.5 (Optional but recommended) Set up Microsoft OAuth for Outlook/Hotmail/Live
+
+Microsoft retired plain password IMAP login for consumer Outlook accounts. To support Outlook/Hotmail/Live users, you need a Microsoft OAuth app:
+
+1. Go to portal.azure.com → **Azure Active Directory** (or "Microsoft Entra ID") → **App registrations** → **New registration**
+2. Name it (e.g. "SentiGuard"), choose **Accounts in any organizational directory and personal Microsoft accounts**
+3. Under **Redirect URI**, add a Web platform redirect:
+   ```
+   https://your-backend.onrender.com/oauth/microsoft/callback
+   ```
+4. After creation, go to **Certificates & secrets** → **New client secret** → copy the value immediately (it's hidden after you leave the page)
+5. Copy the **Application (client) ID** from the Overview page
+6. Add to your backend env vars:
+   - `MS_CLIENT_ID` = the Application (client) ID
+   - `MS_CLIENT_SECRET` = the client secret value
+   - `MS_TENANT` = `common` (allows both personal and work/school accounts)
+7. Under **API permissions**, make sure `Mail.Read`, `User.Read`, and `offline_access` (Microsoft Graph, Delegated) are present — they're usually added by default for `offline_access`/`User.Read`; add `Mail.Read` manually if missing
+
+If you're updating an **already-deployed** Supabase database, also run `supabase/migration_add_microsoft.sql` in the SQL Editor (adds the new token columns without touching existing data).
+
+Without these env vars set, the app still works fine for Gmail/IMAP/Guest — Outlook just shows a clear "not configured" message instead of crashing.
+
 ## 2. Deploy the backend (Railway example)
 
 1. Push this repo to GitHub.
@@ -68,6 +90,7 @@ The service role key bypasses Row Level Security and must only ever live in your
    https://your-backend.up.railway.app/oauth/callback
    ```
    (Remove the old localhost one once you're done testing, or keep both.)
+4. If using Microsoft login, double check the Azure App registration's redirect URI matches your actual deployed backend URL exactly (`/oauth/microsoft/callback`).
 
 ## 5. Test end to end
 

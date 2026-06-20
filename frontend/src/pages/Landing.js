@@ -25,9 +25,24 @@ export default function Landing({ setUser }) {
     window.location.href = r.data.auth_url;
   };
 
+  const handleMicrosoftLogin = async () => {
+    setLoading(true); setError('');
+    try {
+      const r = await axios.get(`${API}/auth/microsoft/login`);
+      window.location.href = r.data.auth_url;
+    } catch (e) {
+      setError(e.response?.data?.error || 'Could not start Microsoft sign-in.');
+      setLoading(false);
+    }
+  };
+
   const handleImapLogin = async (e) => {
     e.preventDefault();
     if (!email || !password) { setError('Please enter your email and password.'); return; }
+    if (getProvider(email) === 'Outlook') {
+      setError('Outlook/Hotmail/Live accounts require Microsoft sign-in — use the button above.');
+      return;
+    }
     setLoading(true); setError('');
     try {
       const r = await axios.post(`${API}/auth/imap`, {
@@ -57,6 +72,7 @@ export default function Landing({ setUser }) {
     return null;
   };
   const provider = getProvider(email);
+  const isOutlookDomain = provider === 'Outlook';
 
   return (
     <div style={{ minHeight:'100vh', background:'var(--bg-base)', display:'flex', flexDirection:'column' }}>
@@ -177,6 +193,15 @@ export default function Landing({ setUser }) {
                 <XCircle size={13} style={{ flexShrink:0, marginTop:1 }}/> {error}
               </div>
             )}
+            {isOutlookDomain && (
+              <div style={{ background:'rgba(96,165,250,0.1)', border:'1px solid rgba(96,165,250,0.3)', borderRadius:8, padding:'10px 12px', marginBottom:12, fontSize:12, color:'#93c5fd' }}>
+                Microsoft no longer allows password-based IMAP login for Outlook/Hotmail/Live accounts.
+                <button type="button" onClick={handleMicrosoftLogin} disabled={loading}
+                  style={{ display:'block', width:'100%', marginTop:8, background:'#2563eb', border:'none', borderRadius:6, color:'#fff', padding:'8px', fontSize:12, fontWeight:600, cursor:'pointer' }}>
+                  {loading ? 'Connecting…' : 'Sign in with Microsoft instead'}
+                </button>
+              </div>
+            )}
             <form onSubmit={handleImapLogin}>
               <div style={{ marginBottom:10 }}>
                 <label style={{ fontSize:10, fontWeight:600, color:'var(--text-muted)', display:'block', marginBottom:4, textTransform:'uppercase', letterSpacing:0.5 }}>
@@ -220,7 +245,7 @@ export default function Landing({ setUser }) {
             </form>
             <div style={{ marginTop:12, padding:'9px 11px', background:'var(--bg-surface)', borderRadius:7, fontSize:10, color:'var(--text-muted)', lineHeight:1.7 }}>
               <strong style={{ color:'var(--text-secondary)' }}>Gmail:</strong> Enable IMAP in Settings, use App Password from myaccount.google.com<br/>
-              <strong style={{ color:'var(--text-secondary)' }}>Outlook:</strong> Use Microsoft account password with outlook.office365.com
+              <strong style={{ color:'var(--text-secondary)' }}>Outlook:</strong> Password IMAP is no longer supported by Microsoft — use Sign in with Microsoft instead
             </div>
           </div>
         )}

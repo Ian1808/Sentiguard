@@ -39,6 +39,18 @@ GOOGLE_CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
 GOOGLE_CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 VIRUSTOTAL_API_KEY = os.environ["VIRUSTOTAL_API_KEY"]
 
+# Microsoft OAuth (Outlook/Hotmail/Live) — optional, only required if you
+# want Outlook support. If unset, the /auth/microsoft/* routes return a
+# clear error instead of crashing the whole app at import time.
+MS_CLIENT_ID = os.environ.get("MS_CLIENT_ID")
+MS_CLIENT_SECRET = os.environ.get("MS_CLIENT_SECRET")
+MS_TENANT = os.environ.get("MS_TENANT", "common")
+MS_AUTH_URI = f"https://login.microsoftonline.com/{MS_TENANT}/oauth2/v2.0/authorize"
+MS_TOKEN_URI = f"https://login.microsoftonline.com/{MS_TENANT}/oauth2/v2.0/token"
+MS_SCOPES = ["offline_access", "Mail.Read", "User.Read"]
+MS_SCOPE_STR = " ".join(MS_SCOPES)
+GRAPH_BASE = "https://graph.microsoft.com/v1.0"
+
 REDIRECT_URI = None  # set per-request in login()
 AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -66,6 +78,61 @@ IMAP_SERVERS = {
 def is_guest():  return session.get("mode") == "guest"
 def is_imap():   return session.get("mode") == "imap"
 def is_gmail():  return session.get("mode") == "user"
+def is_outlook(): return session.get("mode") == "outlook"
+
+
+def get_valid_ms_token():
+    """Returns a valid Microsoft Graph access token for the current session's user,
+    refreshing and persisting a new one if the stored one is expired."""
+    user_id = session.get("user", {}).get("id")
+    if not user_id:
+        return None
+    row = store.get_user_by_id(user_id)
+    access_token, refresh_token = store.get_decrypted_ms_tokens(app.secret_key, row)
+    if not access_token:
+        return None
+
+    expiry = row.get("ms_token_expiry")
+    expired = False
+    if expiry:
+        try:
+            expiry_dt = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+            expired = datetime.now(timezone.utc) >= expiry_dt
+        except Exception:
+            expired = False
+
+    if expired and refresh_token:
+        try:
+            resp = requests.post(MS_TOKEN_URI, data={
+                "client_id": MS_CLIENT_ID, "client_secret": MS_CLIENT_SECRET,
+                "grant_type": "refresh_token", "refresh_token": refresh_token,
+                "scope": MS_SCOPE_STR,
+            })
+            token_data = resp.json()
+            if "access_token" not in token_data:
+                print(f"[MS] Refresh failed: {token_data}")
+                return None
+            new_expiry = (datetime.now(timezone.utc) +
+                          timedelta(seconds=token_data.get("expires_in", 3600))).isoformat()
+            store.update_ms_access_token(
+                app.secret_key, user_id, token_data["access_token"],
+                new_refresh_token=token_data.get("refresh_token"), expiry_iso=new_expiry,
+            )
+            access_token = token_data["access_token"]
+        except Exception as e:
+            print(f"[MS] Refresh error: {e}")
+            return None
+
+    return access_token
+
+
+def graph_extract_body(message):
+    """Extract plain text body from a Graph API message object."""
+    body = message.get("body", {})
+    content = body.get("content", "")
+    if body.get("contentType") == "html":
+        return re.sub(r"<[^>]+>", " ", content)
+    return content
 
 
 def creds_from_db():
@@ -310,6 +377,68 @@ def get_user():
                     "mode": session.get("mode", "guest")})
 
 
+@app.route("/auth/microsoft/login")
+def microsoft_login():
+    if not MS_CLIENT_ID or not MS_CLIENT_SECRET:
+        return jsonify({"error": "Microsoft login is not configured on this server"}), 503
+    import secrets
+    state = secrets.token_urlsafe(32)
+    session["ms_state"] = state
+    base_url = request.host_url.rstrip("/")
+    redirect_uri = f"{base_url}/oauth/microsoft/callback"
+    session["ms_redirect_uri"] = redirect_uri
+    params = {
+        "client_id": MS_CLIENT_ID, "redirect_uri": redirect_uri,
+        "response_type": "code", "response_mode": "query",
+        "scope": MS_SCOPE_STR, "state": state,
+    }
+    query = "&".join(f"{k}={requests.utils.quote(str(v))}" for k, v in params.items())
+    return jsonify({"auth_url": f"{MS_AUTH_URI}?{query}"})
+
+
+@app.route("/oauth/microsoft/callback")
+def microsoft_oauth_callback():
+    try:
+        code = request.args.get("code")
+        if not code: return jsonify({"error": "No code"}), 400
+        redirect_uri = session.get("ms_redirect_uri",
+            request.host_url.rstrip("/") + "/oauth/microsoft/callback")
+        token_resp = requests.post(MS_TOKEN_URI, data={
+            "client_id": MS_CLIENT_ID, "client_secret": MS_CLIENT_SECRET,
+            "code": code, "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code", "scope": MS_SCOPE_STR,
+        })
+        token_data = token_resp.json()
+        if "access_token" not in token_data:
+            return jsonify({"error": token_data.get("error_description", "Microsoft auth failed")}), 400
+
+        access_token = token_data["access_token"]
+        refresh_token = token_data.get("refresh_token")
+        expires_in = token_data.get("expires_in")
+        expiry_iso = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat() if expires_in else None
+
+        me = requests.get(f"{GRAPH_BASE}/me", headers={
+            "Authorization": f"Bearer {access_token}"
+        }).json()
+        email = me.get("mail") or me.get("userPrincipalName")
+        name = me.get("displayName", email)
+
+        user_row = store.upsert_microsoft_user(
+            app.secret_key, email, name, access_token, refresh_token, expiry_iso,
+        )
+
+        session["mode"] = "outlook"
+        session["user"] = {
+            "id": user_row["id"], "email": email, "name": name,
+            "picture": None, "is_guest": False,
+        }
+        frontend = FRONTEND_URL.rstrip("/")
+        return redirect(f"{frontend}/dashboard")
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/auth/logout")
 def logout():
     session.clear()
@@ -319,6 +448,27 @@ def logout():
 # ── Email ID fetching (Gmail) ─────────────────────────────────
 @app.route("/emails/ids")
 def get_email_ids():
+    if is_outlook():
+        token = get_valid_ms_token()
+        if not token: return jsonify({"error": "Not authenticated"}), 401
+        try:
+            query = request.args.get("q", "")
+            headers = {"Authorization": f"Bearer {token}"}
+            url = f"{GRAPH_BASE}/me/mailFolders/inbox/messages?$top=100&$select=id"
+            if query:
+                url += f"&$search=\"{requests.utils.quote(query)}\""
+            all_ids = []
+            while url:
+                resp = requests.get(url, headers=headers).json()
+                if "value" not in resp:
+                    return jsonify({"error": resp.get("error", {}).get("message", "Graph API error")}), 500
+                all_ids += [m["id"] for m in resp["value"]]
+                url = resp.get("@odata.nextLink")
+            return jsonify({"ids": all_ids, "total": len(all_ids)})
+        except Exception as e:
+            print(traceback.format_exc())
+            return jsonify({"error": str(e)}), 500
+
     if not is_gmail():
         return jsonify({"error": "Gmail only"}), 403
     creds = creds_from_db()
@@ -343,6 +493,45 @@ def get_email_ids():
 
 @app.route("/emails/details", methods=["POST"])
 def get_email_details():
+    if is_outlook():
+        token = get_valid_ms_token()
+        if not token: return jsonify({"error": "Not authenticated"}), 401
+        try:
+            ids = (request.json or {}).get("ids", [])[:200]
+            if not ids: return jsonify({"emails": []})
+            headers = {"Authorization": f"Bearer {token}"}
+
+            def fetch_one(mid):
+                try:
+                    resp = requests.get(
+                        f"{GRAPH_BASE}/me/messages/{mid}"
+                        "?$select=id,subject,from,receivedDateTime,bodyPreview",
+                        headers=headers).json()
+                    sender = resp.get("from", {}).get("emailAddress", {})
+                    return {
+                        "id": mid,
+                        "subject": resp.get("subject", "(No Subject)"),
+                        "from": f"{sender.get('name','')} <{sender.get('address','')}>",
+                        "date": resp.get("receivedDateTime", ""),
+                        "snippet": resp.get("bodyPreview", ""),
+                    }
+                except Exception:
+                    return None
+
+            emails = []
+            with ThreadPoolExecutor(max_workers=10) as executor:
+                futures = {executor.submit(fetch_one, mid): mid for mid in ids}
+                for future in as_completed(futures):
+                    result = future.result()
+                    if result: emails.append(result)
+
+            id_order = {mid: i for i, mid in enumerate(ids)}
+            emails.sort(key=lambda e: id_order.get(e["id"], 999))
+            return jsonify({"emails": emails})
+        except Exception as e:
+            print(traceback.format_exc())
+            return jsonify({"error": str(e)}), 500
+
     if not is_gmail():
         return jsonify({"error": "Gmail only"}), 403
     creds = creds_from_db()
@@ -454,7 +643,21 @@ def analyse_email(email_id):
     if is_guest(): return jsonify({"error": "Use /analyse/text"}), 403
 
     try:
-        if is_imap():
+        if is_outlook():
+            token = get_valid_ms_token()
+            if not token: return jsonify({"error": "Not authenticated"}), 401
+            headers = {"Authorization": f"Bearer {token}"}
+            m = requests.get(
+                f"{GRAPH_BASE}/me/messages/{email_id}?$select=subject,from,body",
+                headers=headers).json()
+            if "body" not in m:
+                return jsonify({"error": m.get("error", {}).get("message", "Graph API error")}), 500
+            subject = m.get("subject", "(No Subject)")
+            sender_info = m.get("from", {}).get("emailAddress", {})
+            sender = f"{sender_info.get('name','')} <{sender_info.get('address','')}>"
+            body = graph_extract_body(m)
+
+        elif is_imap():
             host, port, password = _imap_creds_from_session()
             mail = imaplib.IMAP4_SSL(host, port)
             mail.login(session["user"]["email"], password)
@@ -558,7 +761,30 @@ def bulk_analyse():
 
     user_id = session["user"]["id"]
 
-    if not is_imap():
+    if is_outlook():
+        token = get_valid_ms_token()
+        if not token: return jsonify({"error": "Not authenticated"}), 401
+        headers_auth = {"Authorization": f"Bearer {token}"}
+
+        def fetch_ms_full(eid):
+            try:
+                m = requests.get(
+                    f"{GRAPH_BASE}/me/messages/{eid}?$select=subject,from,body",
+                    headers=headers_auth).json()
+                sender_info = m.get("from", {}).get("emailAddress", {})
+                return {
+                    "id": eid,
+                    "subject": m.get("subject", "(No Subject)"),
+                    "sender": f"{sender_info.get('name','')} <{sender_info.get('address','')}>",
+                    "body": graph_extract_body(m),
+                }
+            except Exception as e:
+                return {"id": eid, "error": str(e)}
+
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            fetched = list(ex.map(fetch_ms_full, email_ids))
+
+    elif not is_imap():
         creds = creds_from_db()
         if not creds: return jsonify({"error": "Not authenticated"}), 401
 
