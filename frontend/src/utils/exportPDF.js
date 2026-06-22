@@ -15,8 +15,7 @@ export function exportPDF(scanHistory, user) {
   const riskColor = { HIGH: '#ef4444', MEDIUM: '#f59e0b', LOW: '#22c55e' };
   const riskBg = { HIGH: '#fef2f2', MEDIUM: '#fffbeb', LOW: '#f0fdf4' };
 
-  const rows = [...scanHistory]
-    .sort((a, b) => b.ts - a.ts)
+  const rows = scanHistory
     .map(s => `
       <tr style="border-bottom:1px solid #e5e7eb;">
         <td style="padding:10px 12px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;">${s.subject || '(No Subject)'}</td>

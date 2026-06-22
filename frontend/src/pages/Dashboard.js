@@ -8,8 +8,10 @@ import {
 import EmailList from '../components/EmailList';
 import AnalysisPanel from '../components/AnalysisPanel';
 import DashboardStats from '../components/DashboardStats';
+import ExportModal from '../components/ExportModal';
 import AboutPage from './AboutPage';
 import { exportPDF } from '../utils/exportPDF';
+import { exportCSV } from '../utils/exportCSV';
 
 // ── Simple hook to detect mobile ──────────────────────────────
 function useIsMobile() {
@@ -62,6 +64,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const bulkCancelRef = useRef(false);
 
   const [view, setView] = useState('inbox');
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(!isMobile); // closed by default on mobile
   // On mobile: show analysis panel when email selected
   const [mobilePanel, setMobilePanel] = useState('list'); // 'list' | 'analysis'
@@ -176,6 +179,62 @@ export default function Dashboard({ user, setUser, mode }) {
     return () => clearTimeout(sliderTimer.current);
   }, [showCount, allIds, idsLoading, fetchEmailDetails, isImap]);
 
+  // ── New-email polling ───────────────────────────────────────────
+  // Checks for new messages every 45s and merges them in at the top
+  // automatically — no manual refresh needed. Only fetches the ID list
+  // (cheap) on each tick; full details are only fetched for genuinely
+  // new ids, same incremental-fetch path used elsewhere.
+  const NEW_EMAIL_POLL_MS = 45000;
+  const checkForNewEmails = useCallback(async () => {
+    try {
+      if (isImap) {
+        const r = await axios.get(`${API}/imap/emails?limit=500`);
+        const fetched = r.data.emails || [];
+        const newOnes = fetched.filter(e => !emailCacheMapRef.current.has(e.id));
+        if (!newOnes.length) return;
+        newOnes.forEach(e => emailCacheMapRef.current.set(e.id, e));
+        setAllIds(prevIds => {
+          const merged = [...newOnes.map(e => e.id), ...prevIds];
+          setTotalIds(r.data.total || merged.length);
+          setEmails(prevEmails => [...newOnes, ...prevEmails]);
+          persistCache(merged, r.data.total || merged.length, undefined);
+          return merged;
+        });
+      } else {
+        const r = await axios.get(`${API}/emails/ids`);
+        const freshIds = r.data.ids || [];
+        setAllIds(prevIds => {
+          const prevSet = new Set(prevIds);
+          const newIds = freshIds.filter(id => !prevSet.has(id));
+          if (!newIds.length) return prevIds;
+
+          // Fetch details only for the new ones, then prepend.
+          axios.post(`${API}/emails/details`, { ids: newIds })
+            .then(res => {
+              const newEmails = res.data.emails || [];
+              newEmails.forEach(e => emailCacheMapRef.current.set(e.id, e));
+              // Keep new ones in the same id order as freshIds (newest first)
+              const ordered = newIds.map(id => emailCacheMapRef.current.get(id)).filter(Boolean);
+              setEmails(prevEmails => [...ordered, ...prevEmails]);
+              setShowCount(prevCount => prevCount + ordered.length);
+              persistCache(freshIds, freshIds.length, undefined);
+            })
+            .catch(err => console.error(err));
+
+          setTotalIds(freshIds.length);
+          return freshIds;
+        });
+      }
+    } catch (e) { console.error(e); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isImap, persistCache]);
+
+  useEffect(() => {
+    if (idsLoading) return; // don't start polling until the first load is done
+    const interval = setInterval(checkForNewEmails, NEW_EMAIL_POLL_MS);
+    return () => clearInterval(interval);
+  }, [idsLoading, checkForNewEmails]);
+
   const loadHistory = async () => {
     try {
       const r = await axios.get(`${API}/history`);
@@ -250,6 +309,11 @@ export default function Dashboard({ user, setUser, mode }) {
       setBulkProgress({ done: i + 1, total: unscanned.length });
     }
     setBulkScanning(false);
+  };
+
+  const handleExport = (format, sortedSelection) => {
+    if (format === 'csv') exportCSV(sortedSelection, user);
+    else exportPDF(sortedSelection, user);
   };
 
   const handleClearHistory = async () => {
@@ -441,9 +505,9 @@ export default function Dashboard({ user, setUser, mode }) {
 
         {/* Actions */}
         <div style={{ padding: '6px', borderTop: '1px solid var(--bg-border)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <button className="btn btn-secondary" onClick={() => exportPDF(scanHistory, user)} disabled={!scanHistory.length}
+          <button className="btn btn-secondary" onClick={() => setExportModalOpen(true)} disabled={!scanHistory.length}
             style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--accent-light)', opacity: scanHistory.length ? 1 : 0.4 }}>
-            <Download size={12} /> Export PDF
+            <Download size={12} /> Export Report
           </button>
           <button className="btn btn-secondary" onClick={handleClearHistory} disabled={!scanHistory.length}
             style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--red)', opacity: scanHistory.length ? 1 : 0.4 }}>
@@ -587,6 +651,14 @@ export default function Dashboard({ user, setUser, mode }) {
           </nav>
         )}
       </div>
+
+      {exportModalOpen && (
+        <ExportModal
+          scanHistory={scanHistory}
+          onClose={() => setExportModalOpen(false)}
+          onExport={handleExport}
+        />
+      )}
     </div>
   );
 }
