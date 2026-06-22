@@ -71,7 +71,11 @@ export default function AboutPage() {
           <h1 style={{
             fontSize: 'clamp(22px,5vw,28px)', fontWeight: 800, marginBottom: 8,
             color: 'var(--text-primary)', letterSpacing: -0.5
-          }}>SentiGuard</h1>
+          }}>SentiGuard <span style={{
+            fontSize: '0.5em', fontWeight: 700, color: 'var(--accent-light)',
+            background: 'var(--accent-glow)', border: '1px solid var(--accent-border)',
+            borderRadius: 99, padding: '3px 10px', verticalAlign: 'middle', marginLeft: 6,
+          }}>v2.0</span></h1>
           <p style={{
             fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7,
             maxWidth: 520, margin: '0 auto 14px'
@@ -88,7 +92,7 @@ export default function AboutPage() {
           {[
             { label: 'Student', value: 'Wong Yee Hang (TP067111)' },
             { label: 'Programme', value: 'CS (Cyber Security) — APU3F2509CS(CYB)' },
-            { label: 'System', value: 'SentiGuard v1.0' },
+            { label: 'System', value: 'SentiGuard v2.0' },
             { label: 'SDG', value: 'SDG 9 — Innovation & Infrastructure' },
           ].map((item, i) => (
             <div key={i} className="card" style={{ padding: '11px 14px' }}>

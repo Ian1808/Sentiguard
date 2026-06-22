@@ -66,6 +66,14 @@ export default function Dashboard({ user, setUser, mode }) {
 
   const [view, setView] = useState('inbox');
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [newIds, setNewIds] = useState(new Set());
+
+  const showToast = useCallback((message) => {
+    const id = Date.now() + Math.random();
+    setToasts(prev => [...prev, { id, message }]);
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 4000);
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(!isMobile); // closed by default on mobile
   // On mobile: show analysis panel when email selected
   const [mobilePanel, setMobilePanel] = useState('list'); // 'list' | 'analysis'
@@ -204,6 +212,9 @@ export default function Dashboard({ user, setUser, mode }) {
           persistCache(merged, r.data.total || merged.length, undefined);
           return merged;
         });
+        showToast(`${newOnes.length} new email${newOnes.length > 1 ? 's' : ''} arrived`);
+        setNewIds(new Set(newOnes.map(e => e.id)));
+        setTimeout(() => setNewIds(new Set()), 3000);
       } else {
         const r = await axios.get(`${API}/emails/ids`);
         const freshIds = r.data.ids || [];
@@ -222,6 +233,9 @@ export default function Dashboard({ user, setUser, mode }) {
               setEmails(prevEmails => [...ordered, ...prevEmails]);
               setShowCount(prevCount => prevCount + ordered.length);
               persistCache(freshIds, freshIds.length, undefined);
+              showToast(`${ordered.length} new email${ordered.length > 1 ? 's' : ''} arrived`);
+              setNewIds(new Set(newIds));
+              setTimeout(() => setNewIds(new Set()), 3000);
             })
             .catch(err => console.error(err));
 
@@ -230,7 +244,7 @@ export default function Dashboard({ user, setUser, mode }) {
         });
       }
     } catch (e) { console.error(e); }
-  }, [isImap, persistCache]);
+  }, [isImap, persistCache, showToast]);
 
   useEffect(() => {
     if (idsLoading) return; // don't start polling until the first load is done
@@ -349,6 +363,21 @@ export default function Dashboard({ user, setUser, mode }) {
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg-base)' }}>
+
+      {/* ── Toast notifications ── */}
+      {toasts.length > 0 && (
+        <div style={{
+          position: 'fixed', top: 16, right: 16, zIndex: 2000,
+          display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 320,
+        }}>
+          {toasts.map(t => (
+            <div key={t.id} className="toast">
+              <Mail size={14} color="var(--accent-light)" style={{ flexShrink: 0 }} />
+              <span>{t.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* ── Mobile sidebar overlay ── */}
       {isMobile && sidebarOpen && (
@@ -506,7 +535,7 @@ export default function Dashboard({ user, setUser, mode }) {
           {[
             { id: 'inbox', label: 'Inbox Scanner', icon: <Mail size={14} /> },
             { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={14} /> },
-            { id: 'about', label: 'About', icon: <Info size={14} /> },
+            { id: 'about', label: 'SentiGuard v2.0', icon: <Info size={14} /> },
           ].map(item => (
             <button key={item.id} onClick={() => { setView(item.id); if (isMobile) setSidebarOpen(false); }}
               style={{
@@ -559,7 +588,7 @@ export default function Dashboard({ user, setUser, mode }) {
           )}
 
           <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : 'ℹ️ About'}
+            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : 'ℹ️ SentiGuard v2.0'}
           </span>
 
           {totalScans > 0 && view === 'inbox' && !isMobile && (
@@ -637,7 +666,7 @@ export default function Dashboard({ user, setUser, mode }) {
                   <EmailList emails={visibleEmails || []} loading={idsLoading || (emailsLoading && emails.length === 0)}
                     selected={selected} onSelect={handleSelect} riskBadges={riskBadges}
                     bulkScanning={bulkScanning} bulkProgress={bulkProgress}
-                    totalIds={totalIds} emailsLoading={emailsLoading} />
+                    totalIds={totalIds} emailsLoading={emailsLoading} newIds={newIds} />
                 </div>
               )}
               {/* Analysis panel — full screen on mobile when selected */}
@@ -657,7 +686,7 @@ export default function Dashboard({ user, setUser, mode }) {
             {[
               { id: 'inbox', label: 'Inbox', icon: <Mail size={18} /> },
               { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={18} /> },
-              { id: 'about', label: 'About', icon: <Info size={18} /> },
+              { id: 'about', label: 'SentiGuard v2.0', icon: <Info size={18} /> },
             ].map(item => (
               <button key={item.id} onClick={() => { setView(item.id); setMobilePanel('list'); }}
                 style={{

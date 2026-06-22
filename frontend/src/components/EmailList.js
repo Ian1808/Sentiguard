@@ -7,19 +7,31 @@ const RISK = {
   LOW:    { bg:'rgba(74,222,128,0.08)',   border:'rgba(74,222,128,0.4)',  text:'#4ade80', dot:'🟢', lbl:'LOW'    },
 };
 
-export default function EmailList({ emails, loading, selected, onSelect, riskBadges, bulkScanning, bulkProgress, totalIds, emailsLoading }) {
+export default function EmailList({ emails, loading, selected, onSelect, riskBadges, bulkScanning, bulkProgress, totalIds, emailsLoading, newIds }) {
   if (loading) return (
-    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:300, gap:12, color:'var(--text-muted)' }}>
-      <Loader size={24} style={{ animation:'spin 1s linear infinite', color:'var(--accent)' }}/>
-      <span style={{ fontSize:13 }}>Loading inbox…</span>
+    <div>
+      {Array.from({ length: 7 }).map((_, i) => (
+        <div key={i} style={{ padding: '12px 14px', borderBottom: '1px solid var(--bg-border)' }}>
+          <div className="skeleton" style={{ height: 13, width: `${60 + (i % 3) * 10}%`, marginBottom: 8 }} />
+          <div className="skeleton" style={{ height: 10, width: '40%', marginBottom: 6 }} />
+          <div className="skeleton" style={{ height: 10, width: '70%' }} />
+        </div>
+      ))}
     </div>
   );
 
   if (!emails.length) return (
-    <div style={{ padding:32, textAlign:'center', color:'var(--text-muted)' }}>
-      <Mail size={32} style={{ marginBottom:12, opacity:0.3, color:'var(--accent)' }}/>
-      <p style={{ fontSize:13 }}>No emails to show</p>
-      {totalIds>0 && <p style={{ fontSize:11, marginTop:6 }}>Adjust the slider to load emails</p>}
+    <div style={{ padding: '48px 24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+      <div style={{
+        width: 56, height: 56, borderRadius: 16, background: 'var(--accent-glow)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px',
+      }}>
+        <Mail size={26} color="var(--accent-light)" style={{ opacity: 0.8 }} />
+      </div>
+      <p style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 500 }}>No emails to show</p>
+      {totalIds > 0
+        ? <p style={{ fontSize: 12, marginTop: 6 }}>Adjust the slider below to load more of your inbox</p>
+        : <p style={{ fontSize: 12, marginTop: 6 }}>Your inbox is empty, or still loading</p>}
     </div>
   );
 
@@ -45,17 +57,20 @@ export default function EmailList({ emails, loading, selected, onSelect, riskBad
         </div>
       )}
 
-      {emails.map(email => {
+      {emails.map((email, idx) => {
         const risk  = riskBadges[email.id];
         const rc    = risk ? RISK[risk] : null;
         const isSel = selected?.id === email.id;
+        const isNew = newIds?.has?.(email.id);
         return (
           <div key={email.id} onClick={() => onSelect(email)}
+            className={`fade-in${isNew ? ' email-row-new' : ''}`}
             style={{
               padding:'12px 14px', borderBottom:'1px solid var(--bg-border)',
               borderLeft: isSel ? '3px solid var(--accent)' : rc ? `3px solid ${rc.border}` : '3px solid transparent',
-              cursor:'pointer', transition:'background 0.1s',
+              cursor:'pointer', transition:'background 0.15s ease, border-left-color 0.15s ease',
               background: isSel ? 'var(--accent-glow)' : rc ? rc.bg : 'transparent',
+              animationDelay: `${Math.min(idx, 12) * 18}ms`,
             }}
             onMouseEnter={e => { if (!isSel) e.currentTarget.style.background='var(--bg-hover)'; }}
             onMouseLeave={e => { if (!isSel) e.currentTarget.style.background=rc ? rc.bg : 'transparent'; }}>
