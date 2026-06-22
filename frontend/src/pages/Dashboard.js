@@ -13,6 +13,14 @@ import AboutPage from './AboutPage';
 import { exportPDF } from '../utils/exportPDF';
 import { exportCSV } from '../utils/exportCSV';
 
+function formatRelativeTime(ts) {
+  const diff = Math.max(0, Date.now() - ts);
+  if (diff < 10000) return 'just now';
+  if (diff < 60000) return `${Math.floor(diff / 1000)}s ago`;
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+  return `${Math.floor(diff / 3600000)}h ago`;
+}
+
 // ── Simple hook to detect mobile ──────────────────────────────
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -68,6 +76,13 @@ export default function Dashboard({ user, setUser, mode }) {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [newIds, setNewIds] = useState(new Set());
+  const [lastCheckedAt, setLastCheckedAt] = useState(null);
+  const [, setTick] = useState(0); // forces re-render so "Xs ago" stays live
+
+  useEffect(() => {
+    const t = setInterval(() => setTick(x => x + 1), 5000);
+    return () => clearInterval(t);
+  }, []);
 
   const showToast = useCallback((message) => {
     const id = Date.now() + Math.random();
@@ -129,6 +144,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const fetchAllIds = async (gmailQ = '', { silent = false, full = false } = {}) => {
     if (!silent) { setIdsLoading(true); setEmails([]); setAllIds([]); setShowCount(50); }
     try {
+      setLastCheckedAt(Date.now());
       if (isImap) {
         const r = await axios.get(`${API}/imap/emails?limit=500`);
         const fetched = r.data.emails || [];
@@ -199,6 +215,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const NEW_EMAIL_POLL_MS = 45000;
   const checkForNewEmails = useCallback(async () => {
     try {
+      setLastCheckedAt(Date.now());
       if (isImap) {
         const r = await axios.get(`${API}/imap/emails?limit=500`);
         const fetched = r.data.emails || [];
@@ -333,6 +350,15 @@ export default function Dashboard({ user, setUser, mode }) {
     else exportPDF(sortedSelection, user);
   };
 
+  const handleQuickFeedback = async (emailId, label) => {
+    try {
+      await axios.post(`${API}/feedback`, { email_id: emailId, label });
+      showToast(label === 'safe' ? 'Marked as safe — thanks for the feedback' : 'Reported as phishing — thanks for the feedback');
+    } catch (e) {
+      showToast('Could not submit feedback, please try again');
+    }
+  };
+
   const handleClearHistory = async () => {
     if (!window.confirm('Clear all scan history? This cannot be undone.')) return;
     await axios.delete(`${API}/history/clear`);
@@ -431,7 +457,7 @@ export default function Dashboard({ user, setUser, mode }) {
 
         {/* Mailbox stats */}
         <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
             <span className="section-label">Mailbox</span>
             <button onClick={() => fetchAllIds(searchQuery)}
               style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, fontWeight: 500 }}
@@ -440,6 +466,12 @@ export default function Dashboard({ user, setUser, mode }) {
               <RefreshCw size={12} /> Refresh
             </button>
           </div>
+          {lastCheckedAt && (
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)', flexShrink: 0, boxShadow: '0 0 4px var(--green)' }} />
+              Checked {formatRelativeTime(lastCheckedAt)}
+            </div>
+          )}
           {idsLoading ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-muted)' }}>
               <Loader size={11} style={{ animation: 'spin 1s linear infinite' }} /> Loading…
@@ -666,7 +698,8 @@ export default function Dashboard({ user, setUser, mode }) {
                   <EmailList emails={visibleEmails || []} loading={idsLoading || (emailsLoading && emails.length === 0)}
                     selected={selected} onSelect={handleSelect} riskBadges={riskBadges}
                     bulkScanning={bulkScanning} bulkProgress={bulkProgress}
-                    totalIds={totalIds} emailsLoading={emailsLoading} newIds={newIds} />
+                    totalIds={totalIds} emailsLoading={emailsLoading} newIds={newIds}
+                    onQuickFeedback={handleQuickFeedback} />
                 </div>
               )}
               {/* Analysis panel — full screen on mobile when selected */}

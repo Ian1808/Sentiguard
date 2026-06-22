@@ -18,14 +18,33 @@ function riskColor(score) {
   return s >= 70 ? RISK_HEX.HIGH : s >= 55 ? RISK_HEX.MEDIUM : RISK_HEX.LOW;
 }
 
-function RiskMeter({ score }) {
+function RiskMeter({ score, riskLevel }) {
   const s   = Number(score) || 0;
   const col = riskColor(s);
+  const [showHelp, setShowHelp] = useState(false);
+
+  const PLAIN_EXPLAIN = {
+    HIGH:   "Strong signs of a scam were found in this email. Avoid clicking any links or replying with personal information.",
+    MEDIUM: "Some suspicious signs were found. It might be genuine, but verify the sender through a separate channel before acting.",
+    LOW:    "No major warning signs were detected. Still, never share passwords or payment details through email links unless you're certain.",
+  };
+
   return (
     <div style={{ marginBottom:16 }}>
-      <div style={{ display:'flex', justifyContent:'space-between', fontSize:12, color:'var(--text-muted)', marginBottom:8 }}>
-        <span>Risk Score</span>
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems: 'center', fontSize:12, color:'var(--text-muted)', marginBottom:8, position: 'relative' }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          Risk Score
+          <button onClick={() => setShowHelp(v => !v)} aria-label="What does this mean?"
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 0 }}>
+            <Info size={12} />
+          </button>
+        </span>
         <span style={{ color:col, fontWeight:700, fontSize:15 }}>{s}/100</span>
+        {showHelp && (
+          <div className="popover fade-in" style={{ position: 'absolute', top: 22, left: 0, right: 0, zIndex: 5, fontSize: 12, lineHeight: 1.6 }}>
+            {PLAIN_EXPLAIN[riskLevel] || PLAIN_EXPLAIN.LOW}
+          </div>
+        )}
       </div>
       {/* Track — position:relative so fill can be absolute */}
       <div style={{ height:10, background:'var(--bg-border)', borderRadius:99, position:'relative', overflow:'hidden' }}>
@@ -139,14 +158,26 @@ export default function AnalysisPanel({ email, analysis, analysing, error }) {
 
   if (analysing) return (
     <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%', gap:16 }}>
-      <div style={{ position:'relative', width:60, height:60 }}>
-        <div className="spinner" style={{ width:60, height:60, position:'absolute' }}/>
+      <div style={{ position:'relative', width:80, height:80 }}>
+        <svg width="80" height="80" viewBox="0 0 80 80" style={{ position: 'absolute' }}>
+          <circle cx="40" cy="40" r="37" stroke="var(--bg-border)" strokeWidth="1.5" fill="none" />
+          <circle cx="40" cy="40" r="28" stroke="var(--bg-border)" strokeWidth="1" fill="none" strokeDasharray="2 5" />
+          <g style={{ transformOrigin: '40px 40px', animation: 'radarSpin 1.6s linear infinite' }}>
+            <path d="M40 40 L40 4 A36 36 0 0 1 72 24 Z" fill="url(#radarGradient)" opacity="0.7" />
+          </g>
+          <defs>
+            <linearGradient id="radarGradient" x1="40" y1="4" x2="72" y2="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="var(--accent-light)" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="var(--accent-light)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+        </svg>
         <div style={{ position:'absolute', inset:0, display:'flex', alignItems:'center', justifyContent:'center' }}>
-          <Shield size={24} color="var(--accent)"/>
+          <Shield size={22} color="var(--accent)"/>
         </div>
       </div>
       <div style={{ textAlign:'center' }}>
-        <p style={{ fontWeight:600, fontSize:15, color:'var(--accent-light)', marginBottom:6 }}>Analysing email…</p>
+        <p style={{ fontWeight:600, fontSize:15, color:'var(--accent-light)', marginBottom:6 }}>Scanning email…</p>
         <p style={{ fontSize:13, color:'var(--text-muted)' }}>Checking content, URLs and threat intelligence</p>
       </div>
     </div>
@@ -198,7 +229,7 @@ export default function AnalysisPanel({ email, analysis, analysing, error }) {
             {analysis.category}
           </span>
         </div>
-        <RiskMeter score={analysis.risk_score}/>
+        <RiskMeter score={analysis.risk_score} riskLevel={analysis.risk_level}/>
         <p style={{ fontSize:13, color:'var(--text-secondary)', lineHeight:1.6 }}>{analysis.verdict}</p>
       </div>
 
