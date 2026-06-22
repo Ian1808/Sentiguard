@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { API } from '../utils/api';
 import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield, Plus, RefreshCw, X, Loader } from 'lucide-react';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 export const DEFAULT_SETTINGS = {
   pollIntervalMs: 45000,
@@ -120,8 +121,10 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
     }
   };
 
+  const [removeTarget, setRemoveTarget] = useState(null); // account being confirmed for removal
+
   const handleRemove = async (accountId) => {
-    if (!window.confirm('Remove this linked account? You can add it again later.')) return;
+    setRemoveTarget(null);
     setRemoving(accountId);
     try {
       await axios.delete(`${API}/accounts/${accountId}`);
@@ -172,7 +175,7 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
                         </button>
                       )}
                       {!isActive && (
-                        <button onClick={() => handleRemove(acc.id)} disabled={removing === acc.id}
+                        <button onClick={() => setRemoveTarget(acc)} disabled={removing === acc.id}
                           style={{ background: 'none', border: '1px solid var(--bg-border)', borderRadius: 6, padding: '0 8px', cursor: 'pointer', color: 'var(--text-muted)' }}
                           title="Remove this account">
                           <X size={13} />
@@ -197,6 +200,16 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
               </button>
             </div>
           </div>
+        )}
+
+        {removeTarget && (
+          <ConfirmDialog
+            title="Remove this account?"
+            message={`"${removeTarget.email}" will be unlinked. You can add it again later with the same login.`}
+            confirmLabel="Remove"
+            onConfirm={() => handleRemove(removeTarget.id)}
+            onCancel={() => setRemoveTarget(null)}
+          />
         )}
 
         {imapLinkOpen && (

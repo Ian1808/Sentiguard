@@ -2,7 +2,78 @@
  * SentiGuard PDF Export Utility
  * Generates a clean HTML report and triggers browser print-to-PDF
  */
-export function exportPDF(scanHistory, user) {
+
+// ── Chart helpers (plain SVG — this report opens in a static print window,
+//    not React, so no charting library is available) ──────────────────
+function polarToCartesian(cx, cy, r, angleDeg) {
+  const a = ((angleDeg - 90) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+}
+
+function pieSliceSVG(cx, cy, r, startAngle, endAngle, color) {
+  if (endAngle - startAngle >= 359.999) {
+    // Full circle — arc math degenerates, draw directly as a circle
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}"/>`;
+  }
+  const start = polarToCartesian(cx, cy, r, endAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle);
+  const largeArc = endAngle - startAngle <= 180 ? 0 : 1;
+  return `<path d="M ${cx} ${cy} L ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 0 ${end.x.toFixed(2)} ${end.y.toFixed(2)} Z" fill="${color}"/>`;
+}
+
+function generateRiskPieSVG(high, medium, low) {
+  const total = high + medium + low;
+  if (!total) return '';
+  const cx = 110, cy = 110, r = 95;
+  const segments = [
+    { value: high, color: '#ef4444', label: 'High' },
+    { value: medium, color: '#f59e0b', label: 'Medium' },
+    { value: low, color: '#22c55e', label: 'Low' },
+  ].filter(s => s.value > 0);
+
+  let angle = 0;
+  const slices = segments.map(s => {
+    const sweep = (s.value / total) * 360;
+    const svg = pieSliceSVG(cx, cy, r, angle, angle + sweep, s.color);
+    angle += sweep;
+    return svg;
+  }).join('');
+
+  const legend = segments.map(s => `
+    <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#374151;">
+      <span style="width:10px;height:10px;border-radius:3px;background:${s.color};display:inline-block;"></span>
+      ${s.label}: ${s.value} (${Math.round((s.value/total)*100)}%)
+    </div>`).join('');
+
+  return `
+    <div style="display:flex;align-items:center;gap:28px;padding:20px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;">
+      <svg width="220" height="220" viewBox="0 0 220 220">${slices}</svg>
+      <div style="display:flex;flex-direction:column;gap:8px;">${legend}</div>
+    </div>`;
+}
+
+function generateBarChartSVG(data, title) {
+  // data: [{label, value, color}]
+  const max = Math.max(1, ...data.map(d => d.value));
+  const barW = 70, gap = 30, chartH = 160, baseY = 190;
+  const width = data.length * (barW + gap) + gap;
+  const bars = data.map((d, i) => {
+    const x = gap + i * (barW + gap);
+    const h = (d.value / max) * chartH;
+    const y = baseY - h;
+    return `
+      <rect x="${x}" y="${y.toFixed(1)}" width="${barW}" height="${h.toFixed(1)}" rx="4" fill="${d.color}"/>
+      <text x="${x + barW/2}" y="${(y - 8).toFixed(1)}" font-size="13" font-weight="700" fill="#111827" text-anchor="middle">${d.value}</text>
+      <text x="${x + barW/2}" y="${baseY + 18}" font-size="11" fill="#6b7280" text-anchor="middle">${d.label}</text>
+    `;
+  }).join('');
+  return `
+    <div style="padding:20px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;">
+      <svg width="100%" height="220" viewBox="0 0 ${width} 220" preserveAspectRatio="xMidYMid meet">${bars}</svg>
+    </div>`;
+}
+
+export function exportPDF(scanHistory, user, options = {}) {
   if (!scanHistory.length) return;
 
   const now = new Date().toLocaleString();
@@ -14,6 +85,37 @@ export function exportPDF(scanHistory, user) {
 
   const riskColor = { HIGH: '#ef4444', MEDIUM: '#f59e0b', LOW: '#22c55e' };
   const riskBg = { HIGH: '#fef2f2', MEDIUM: '#fffbeb', LOW: '#f0fdf4' };
+
+  const charts = options.charts || [];
+  let chartsHtml = '';
+  if (charts.length) {
+    const blocks = [];
+    if (charts.includes('risk_pie')) {
+      blocks.push(`<div><h3 style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px;">Risk Distribution</h3>${generateRiskPieSVG(high, medium, low)}</div>`);
+    }
+    if (charts.includes('risk_bar')) {
+      const barData = [
+        { label: 'High', value: high, color: '#ef4444' },
+        { label: 'Medium', value: medium, color: '#f59e0b' },
+        { label: 'Low', value: low, color: '#22c55e' },
+      ];
+      blocks.push(`<div><h3 style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px;">Risk Level Breakdown</h3>${generateBarChartSVG(barData)}</div>`);
+    }
+    if (charts.includes('category_bar')) {
+      const categoryCounts = {};
+      scanHistory.forEach(s => {
+        const c = s.category || 'Unknown';
+        categoryCounts[c] = (categoryCounts[c] || 0) + 1;
+      });
+      const catColors = { Legitimate: '#22c55e', Spam: '#f59e0b', Phishing: '#ef4444', Scam: '#dc2626', Suspicious: '#f97316', Unknown: '#9ca3af' };
+      const catData = Object.entries(categoryCounts).map(([label, value]) => ({ label, value, color: catColors[label] || '#6366f1' }));
+      blocks.push(`<div><h3 style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px;">Category Breakdown</h3>${generateBarChartSVG(catData)}</div>`);
+    }
+    chartsHtml = `
+      <h2 style="font-size:16px;font-weight:700;margin-bottom:16px;color:#374151;">Visual Summary</h2>
+      <div style="display:flex;flex-direction:column;gap:24px;margin-bottom:32px;">${blocks.join('')}</div>
+    `;
+  }
 
   const rows = scanHistory
     .map(s => `
@@ -82,6 +184,8 @@ export function exportPDF(scanHistory, user) {
       </div>
     `).join('')}
   </div>
+
+  ${chartsHtml}
 
   <!-- Threat breakdown -->
   <h2 style="font-size:16px;font-weight:700;margin-bottom:12px;color:#374151;">Threat Analysis</h2>

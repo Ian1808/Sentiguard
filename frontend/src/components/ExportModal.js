@@ -36,6 +36,13 @@ function withKeys(scans) {
 export default function ExportModal({ scanHistory, onClose, onExport }) {
   const [format, setFormat] = useState('pdf');
   const [sortId, setSortId] = useState('risk_desc');
+  const [charts, setCharts] = useState(new Set(['risk_pie']));
+
+  const toggleChart = (id) => setCharts(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
 
   const keyedHistory = useMemo(() => withKeys(scanHistory), [scanHistory]);
 
@@ -82,7 +89,7 @@ export default function ExportModal({ scanHistory, onClose, onExport }) {
 
   const handleExport = () => {
     if (!sortedSelected.length) return;
-    onExport(format, sortedSelected);
+    onExport(format, sortedSelected, format === 'pdf' ? Array.from(charts) : []);
     onClose();
   };
 
@@ -138,6 +145,25 @@ export default function ExportModal({ scanHistory, onClose, onExport }) {
               {SORT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </div>
+
+          {/* Charts — PDF only, since CSV is plain tabular data */}
+          {format === 'pdf' && (
+            <div style={{ marginBottom: 18 }}>
+              <div className="section-label" style={{ marginBottom: 8 }}>Include Charts</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {[
+                  { id: 'risk_pie', label: 'Risk Distribution (Pie)' },
+                  { id: 'risk_bar', label: 'Risk Level Breakdown (Bar)' },
+                  { id: 'category_bar', label: 'Category Breakdown (Bar)' },
+                ].map(c => (
+                  <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={charts.has(c.id)} onChange={() => toggleChart(c.id)} />
+                    {c.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Risk tier quick-select — these directly toggle the same
               selection used by the checkboxes below, not a separate filter */}

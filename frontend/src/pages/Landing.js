@@ -7,6 +7,16 @@ import {
   Zap, Lock, Globe
 } from 'lucide-react';
 
+function Logo({ size = 17 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 44 44" fill="none">
+      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#4f46e5" opacity="0.18" />
+      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#818cf8" strokeWidth="1.6" />
+      <path d="M14.5 21.5 L20 27 L30.5 14.5" stroke="#34d399" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </svg>
+  );
+}
+
 export default function Landing({ setUser }) {
   const [mode,     setMode]     = useState('choice');
   const [loading,  setLoading]  = useState(false);
@@ -81,7 +91,7 @@ export default function Landing({ setUser }) {
       <nav style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'14px 20px', borderBottom:'1px solid var(--bg-border)' }}>
         <div style={{ display:'flex', alignItems:'center', gap:9 }}>
           <div style={{ width:32, height:32, background:'var(--accent-glow)', border:'1px solid var(--accent-border)', borderRadius:9, display:'flex', alignItems:'center', justifyContent:'center' }}>
-            <Shield size={17} color="var(--accent)" fill="var(--accent-glow)"/>
+            <Logo size={18}/>
           </div>
           <span style={{ fontSize:16, fontWeight:700 }}>SentiGuard</span>
         </div>
@@ -123,11 +133,19 @@ export default function Landing({ setUser }) {
                 border:'var(--accent-border)',
               },
               {
+                id:'microsoft', icon:<Mail size={22} color="#60a5fa"/>,
+                iconBg:'rgba(96,165,250,0.1)', iconBorder:'rgba(96,165,250,0.25)',
+                title:'Outlook', titleColor:'#93c5fd',
+                desc:'Connect via Microsoft OAuth. Outlook, Hotmail & Live.',
+                features:[['Full inbox access',true],['Persistent history',true],['Dashboard & charts',true]],
+                border:'var(--bg-border)',
+              },
+              {
                 id:'imap', icon:<Server size={22} color="#818cf8"/>,
                 iconBg:'rgba(129,140,248,0.1)', iconBorder:'rgba(129,140,248,0.2)',
                 title:'Any Email', titleColor:'#a5b4fc',
-                desc:'IMAP login. Works with Outlook, Yahoo, corporate.',
-                features:[['Gmail, Outlook, Yahoo',true],['Custom domain',true],['App password login',true]],
+                desc:'IMAP login for Yahoo, corporate, or custom domains.',
+                features:[['Yahoo, iCloud, custom',true],['Custom domain',true],['App password login',true]],
                 border:'var(--bg-border)',
               },
               {
@@ -140,9 +158,9 @@ export default function Landing({ setUser }) {
               },
             ].map(card => (
               <div key={card.id} onClick={() => setMode(card.id)}
-                style={{ width:'clamp(160px,28vw,210px)', background:'var(--bg-elevated)', border:`1px solid ${card.border}`, borderRadius:12, padding:16, cursor:'pointer', transition:'all 0.2s', flex:'1 1 160px', maxWidth:210 }}
-                onMouseEnter={e => { e.currentTarget.style.boxShadow='0 0 20px var(--accent-glow)'; e.currentTarget.style.borderColor='var(--accent-border)'; }}
-                onMouseLeave={e => { e.currentTarget.style.boxShadow='none'; e.currentTarget.style.borderColor=card.border; }}>
+                style={{ width:'clamp(160px,28vw,210px)', background:'var(--bg-elevated)', border:`1px solid ${card.border}`, borderRadius:12, padding:16, cursor:'pointer', transition:'box-shadow 0.2s, border-color 0.2s, transform 0.15s', flex:'1 1 160px', maxWidth:210 }}
+                onMouseEnter={e => { e.currentTarget.style.boxShadow='0 8px 24px var(--accent-glow)'; e.currentTarget.style.borderColor='var(--accent-border)'; e.currentTarget.style.transform='translateY(-3px)'; }}
+                onMouseLeave={e => { e.currentTarget.style.boxShadow='none'; e.currentTarget.style.borderColor=card.border; e.currentTarget.style.transform='translateY(0)'; }}>
                 <div style={{ width:42, height:42, background:card.iconBg, border:`1px solid ${card.iconBorder}`, borderRadius:11, display:'flex', alignItems:'center', justifyContent:'center', marginBottom:12 }}>
                   {card.icon}
                 </div>
@@ -179,6 +197,30 @@ export default function Landing({ setUser }) {
           </div>
         )}
 
+        {/* Microsoft */}
+        {mode === 'microsoft' && (
+          <div className="card" style={{ width:'min(360px, 92vw)', border:'1px solid rgba(96,165,250,0.3)' }}>
+            <button onClick={() => setMode('choice')} style={{ background:'none', border:'none', color:'var(--text-muted)', cursor:'pointer', fontSize:12, marginBottom:14, padding:0 }}>← Back</button>
+            <div style={{ textAlign:'center', marginBottom:18 }}>
+              <Mail size={28} color="#60a5fa" style={{ marginBottom:10 }}/>
+              <h2 style={{ fontSize:16, fontWeight:700, color:'#93c5fd' }}>Connect Outlook</h2>
+              <p style={{ fontSize:12, color:'var(--text-secondary)', marginTop:5 }}>Sign in with Microsoft to access your inbox</p>
+            </div>
+            {error && (
+              <div style={{ background:'rgba(248,113,113,0.1)', border:'1px solid rgba(248,113,113,0.3)', borderRadius:8, padding:'9px 12px', marginBottom:12, fontSize:12, color:'var(--red)', display:'flex', gap:7 }}>
+                <XCircle size={13} style={{ flexShrink:0, marginTop:1 }}/> {error}
+              </div>
+            )}
+            <button className="btn btn-primary" onClick={handleMicrosoftLogin} disabled={loading}
+              style={{ width:'100%', justifyContent:'center', padding:'12px', fontSize:14, background:'#2563eb' }}>
+              <Mail size={15}/> {loading ? 'Connecting…' : 'Sign in with Microsoft'}
+            </button>
+            <p style={{ fontSize:11, color:'var(--text-muted)', textAlign:'center', marginTop:10 }}>
+              Read-only · Outlook, Hotmail & Live accounts
+            </p>
+          </div>
+        )}
+
         {/* IMAP */}
         {mode === 'imap' && (
           <div className="card" style={{ width:'min(400px, 92vw)', border:'1px solid rgba(129,140,248,0.3)' }}>
@@ -186,7 +228,7 @@ export default function Landing({ setUser }) {
             <div style={{ textAlign:'center', marginBottom:18 }}>
               <Server size={26} color="#818cf8" style={{ marginBottom:10 }}/>
               <h2 style={{ fontSize:16, fontWeight:700, color:'#a5b4fc' }}>IMAP Email Login</h2>
-              <p style={{ fontSize:12, color:'var(--text-secondary)', marginTop:5 }}>Gmail, Outlook, Yahoo or any IMAP server</p>
+              <p style={{ fontSize:12, color:'var(--text-secondary)', marginTop:5 }}>Gmail, Yahoo, iCloud, or any IMAP server</p>
             </div>
             {error && (
               <div style={{ background:'rgba(248,113,113,0.1)', border:'1px solid rgba(248,113,113,0.3)', borderRadius:8, padding:'9px 12px', marginBottom:12, fontSize:12, color:'var(--red)', display:'flex', gap:7 }}>
@@ -270,10 +312,11 @@ export default function Landing({ setUser }) {
         {mode === 'choice' && (
           <div style={{ display:'flex', gap:16, marginTop:36, flexWrap:'wrap', justifyContent:'center' }}>
             {[
-              [<Shield size={13}/>, '96.9% ML accuracy'],
+              [<Shield size={13}/>, '98.93% ML accuracy'],
               [<Zap size={13}/>,    'Real-time scanning'],
               [<Lock size={13}/>,   'Read-only access'],
               [<Globe size={13}/>,  'VirusTotal checks'],
+              [<Globe size={13}/>,  'English + Bahasa Malaysia'],
             ].map(([icon, text], i) => (
               <div key={i} style={{ display:'flex', alignItems:'center', gap:5, fontSize:12, color:'var(--text-muted)' }}>
                 <span style={{ color:'var(--accent)' }}>{icon}</span> {text}

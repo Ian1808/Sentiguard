@@ -397,9 +397,9 @@ export default function Dashboard({ user, setUser, mode }) {
     if (selectMode) { setSelectMode(false); setSelectedIds(new Set()); }
   };
 
-  const handleExport = (format, sortedSelection) => {
+  const handleExport = (format, sortedSelection, charts) => {
     if (format === 'csv') exportCSV(sortedSelection, user);
-    else exportPDF(sortedSelection, user);
+    else exportPDF(sortedSelection, user, { charts });
   };
 
   const handleQuickFeedback = async (emailId, label) => {
