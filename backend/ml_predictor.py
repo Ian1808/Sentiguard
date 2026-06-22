@@ -307,9 +307,16 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
     else:
         risk_level = "LOW"
 
-    # Category
+    # Category — risk level is checked FIRST: if the model says LOW risk,
+    # the email is "Legitimate" no matter what words it happens to contain.
+    # (Previously, keyword matches like "verify"/"account" force-labelled
+    # an email "Phishing" even when the model itself said it was low-risk —
+    # a real legit "verify your email to activate your account" signup
+    # confirmation would get mislabelled regardless of actual risk score.)
     text_lower = full_text.lower()
-    if any(w in text_lower for w in ["prize","winner","lottery","congratulations","lucky draw"]):
+    if risk_level == "LOW":
+        category = "Legitimate"
+    elif any(w in text_lower for w in ["prize","winner","lottery","congratulations","lucky draw"]):
         category = "Scam"
     elif any(w in text_lower for w in ["verify","login","account","suspended","password","banking"]):
         category = "Phishing"
@@ -317,13 +324,19 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
         category = "Spam"
     elif max_url_prob > 0.7:
         category = "Phishing"
-    elif risk_level == "LOW":
-        category = "Legitimate"
     else:
         category = "Suspicious"
 
     red_flags       = detect_red_flags(subject, sender, body)
     safe_indicators = detect_safe_indicators(subject, sender, body)
+
+    # If the model's overall verdict is "Legitimate", don't show keyword-based
+    # red flags like "credential phishing language detected" — that directly
+    # contradicts the verdict and is confusing (e.g. a real account-signup
+    # "verify your email" message containing the word "verify" shouldn't show
+    # a phishing-style red flag once we've already decided it's legitimate).
+    if category == "Legitimate":
+        red_flags = []
 
     if risk_level == "HIGH":
         verdict = f"This email shows strong indicators of {category.lower()} with a risk score of {risk_score}/100."

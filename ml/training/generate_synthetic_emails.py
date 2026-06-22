@@ -155,6 +155,36 @@ LEGIT_TEMPLATES = [
         f"here's {random.randint(10,25)}% off your next purchase if you'd like to shop with us again. "
         f"Totally optional, just wanted to say hi.\n\nHope to see you again,\nThe Team"
     ),
+    # Legit account-creation / email-verification flows — these legitimately
+    # use words like "verify"/"account"/"confirm" that scam emails also use,
+    # so the model needs real examples of the *legitimate* version too.
+    lambda: (
+        f"Confirm your email to finish creating your account",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nThanks for signing up! Please confirm your email address to "
+        f"finish setting up your account. You can do this anytime from within the app under Settings > "
+        f"Account, or by clicking the confirmation link we sent when you registered.\n\nWelcome aboard,\n"
+        f"The Team"
+    ),
+    lambda: (
+        f"Welcome! Please verify your email address",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nWelcome to the platform. To activate your new account, please "
+        f"verify your email address using the link in this message. This helps us keep your account secure "
+        f"and lets us send you important account notifications.\n\nIf you didn't create this account, you can "
+        f"safely ignore this email.\n\nAccount Team"
+    ),
+    lambda: (
+        f"Your password was changed successfully",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nThis confirms your account password was changed successfully on "
+        f"{DATE_DAY()}. If you made this change, no further action is needed.\n\nIf you didn't request this "
+        f"change, please secure your account by visiting your account settings directly through the app, "
+        f"not through any link in an email.\n\nAccount Security"
+    ),
+    lambda: (
+        f"Your account is ready to go",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nYour account has been successfully created and verified. "
+        f"You're all set — log in anytime from the app or website to get started.\n\nThanks for joining,\n"
+        f"The Team"
+    ),
 ]
 
 # ── SCAM / PHISHING TEMPLATES (urgency, credential harvesting, fake fees) ──
