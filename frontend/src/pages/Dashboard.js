@@ -42,6 +42,7 @@ export default function Dashboard({ user, setUser, mode }) {
 
   const [allIds, setAllIds] = useState([]);
   const [totalIds, setTotalIds] = useState(0);
+  const [idsTruncated, setIdsTruncated] = useState(false);
   const [idsLoading, setIdsLoading] = useState(true);
   const [emails, setEmails] = useState([]);
   const [emailsLoading, setEmailsLoading] = useState(false);
@@ -117,7 +118,7 @@ export default function Dashboard({ user, setUser, mode }) {
     } catch (_) { /* storage full or unavailable — non-fatal, just skip caching */ }
   }, [cacheKey, allIds, totalIds, showCount]);
 
-  const fetchAllIds = async (gmailQ = '', { silent = false } = {}) => {
+  const fetchAllIds = async (gmailQ = '', { silent = false, full = false } = {}) => {
     if (!silent) { setIdsLoading(true); setEmails([]); setAllIds([]); setShowCount(50); }
     try {
       if (isImap) {
@@ -133,20 +134,24 @@ export default function Dashboard({ user, setUser, mode }) {
         setShowCount(sc);
         persistCache(ids, total, sc);
       } else {
-        const endpoint = gmailQ
+        const base = gmailQ
           ? `${API}/emails/search?q=${encodeURIComponent(gmailQ)}`
           : `${API}/emails/ids`;
+        const endpoint = full ? `${base}${gmailQ ? '&' : '?'}full=1` : base;
         const r = await axios.get(endpoint);
         const ids = r.data.ids || [];
         const sc = silent ? Math.min(Math.max(showCount, 50), ids.length || showCount) : Math.min(50, ids.length);
         setAllIds(ids);
         setTotalIds(ids.length);
+        setIdsTruncated(!!r.data.truncated);
         setShowCount(sc);
         persistCache(ids, ids.length, sc);
       }
     } catch (e) { console.error(e); }
     finally { if (!silent) setIdsLoading(false); }
   };
+
+  const loadFullInbox = () => fetchAllIds(searchQuery, { full: true });
 
   const fetchEmailDetails = useCallback(async (ids, count) => {
     if (isImap) return;
@@ -428,6 +433,24 @@ export default function Dashboard({ user, setUser, mode }) {
         </div>
 
         {/* Slider */}
+        {!idsLoading && idsTruncated && !isImap && (
+          <div style={{
+            padding: '8px 14px', borderBottom: '1px solid var(--bg-border)',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap',
+            background: 'rgba(251,191,36,0.06)',
+          }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Showing your {totalIds.toLocaleString()} most recent emails for faster loading.
+            </span>
+            <button onClick={loadFullInbox} disabled={idsLoading}
+              style={{
+                fontSize: 11, fontWeight: 600, color: 'var(--accent-light)', background: 'none',
+                border: '1px solid var(--accent-border)', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', flexShrink: 0,
+              }}>
+              Load full inbox
+            </button>
+          </div>
+        )}
         {!idsLoading && maxSlider > 0 && (
           <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>

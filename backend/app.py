@@ -474,14 +474,22 @@ def get_email_ids():
             url = f"{GRAPH_BASE}/me/mailFolders/inbox/messages?$top=100&$select=id"
             if query:
                 url += f"&$search=\"{requests.utils.quote(query)}\""
+            # Cap pagination — walking the ENTIRE inbox page-by-page (one
+            # sequential network round-trip per page) was the dominant
+            # slowness on large inboxes. Default caps to the most recent
+            # ~2,000 messages; pass ?full=1 to fetch everything (slower).
+            full = request.args.get("full") == "1"
+            max_pages = 10**9 if full else 20  # 20 pages * 100 = ~2,000 ids
             all_ids = []
-            while url:
+            page_count = 0
+            while url and page_count < max_pages:
                 resp = requests.get(url, headers=headers).json()
                 if "value" not in resp:
                     return jsonify({"error": resp.get("error", {}).get("message", "Graph API error")}), 500
                 all_ids += [m["id"] for m in resp["value"]]
                 url = resp.get("@odata.nextLink")
-            return jsonify({"ids": all_ids, "total": len(all_ids)})
+                page_count += 1
+            return jsonify({"ids": all_ids, "total": len(all_ids), "truncated": bool(url)})
         except Exception as e:
             print(traceback.format_exc())
             return jsonify({"error": str(e)}), 500
@@ -493,17 +501,24 @@ def get_email_ids():
     try:
         query = request.args.get("q", "")
         service = build("gmail", "v1", credentials=creds)
-        all_ids, page_token = [], None
-        while True:
+        # Cap pagination — walking the ENTIRE inbox page-by-page (one
+        # sequential network round-trip per page) was the dominant
+        # slowness on large inboxes. Default caps to the most recent
+        # ~2,000 messages; pass ?full=1 to fetch everything (slower).
+        full = request.args.get("full") == "1"
+        max_pages = 10**9 if full else 4  # 4 pages * 500 = ~2,000 ids
+        all_ids, page_token, page_count = [], None, 0
+        while page_count < max_pages:
             params = {"userId": "me", "labelIds": ["INBOX"], "maxResults": 500}
             if query: params["q"] = query
             if page_token: params["pageToken"] = page_token
             resp = service.users().messages().list(**params).execute()
             all_ids += [m["id"] for m in resp.get("messages", [])]
             page_token = resp.get("nextPageToken")
+            page_count += 1
             if not page_token: break
         print(f"[IDs] {len(all_ids)} message IDs")
-        return jsonify({"ids": all_ids, "total": len(all_ids)})
+        return jsonify({"ids": all_ids, "total": len(all_ids), "truncated": bool(page_token)})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -587,16 +602,18 @@ def search_emails():
     try:
         query = request.args.get("q", "")
         service = build("gmail", "v1", credentials=creds)
-        all_ids, page_token = [], None
-        while True:
+        max_pages = 4  # ~2,000 ids — search queries are usually narrower, but cap for safety
+        all_ids, page_token, page_count = [], None, 0
+        while page_count < max_pages:
             params = {"userId": "me", "labelIds": ["INBOX"], "maxResults": 500}
             if query: params["q"] = query
             if page_token: params["pageToken"] = page_token
             resp = service.users().messages().list(**params).execute()
             all_ids += [m["id"] for m in resp.get("messages", [])]
             page_token = resp.get("nextPageToken")
+            page_count += 1
             if not page_token: break
-        return jsonify({"ids": all_ids, "total": len(all_ids)})
+        return jsonify({"ids": all_ids, "total": len(all_ids), "truncated": bool(page_token)})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
