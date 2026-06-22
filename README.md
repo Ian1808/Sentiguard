@@ -120,6 +120,14 @@ npm start
 ## Notes / things to double check before going live
 
 - **Cookie domain**: Railway/Render and Vercel are different domains, so this relies on third-party cookies (`SameSite=None; Secure`) working in the browser. Most browsers still allow this for a direct user-initiated flow, but Safari/Firefox are tightening third-party cookie rules over time. If you hit login issues, the longer-term fix is switching to a JWT-in-localStorage or Supabase Auth session model instead of Flask cookies — happy to do that next if it becomes a problem.
+## Admin dashboard
+
+Set `ADMIN_EMAILS` (comma-separated, case-insensitive) in your Render backend env vars to grant access to site-wide usage stats: total users, total scans, risk distribution across everyone, login-method breakdown, current model accuracy, and recent signups.
+
+- Leave it empty/unset and the admin dashboard simply doesn't exist for anyone — no tab appears, and `/admin/*` routes return 403 regardless.
+- Access is checked server-side on every admin request (matching the logged-in session's email against the list), not just hidden client-side — so this is a real access control, not just a UI toggle.
+- No schema change needed; it aggregates your existing `users` and `scan_history` tables directly.
+
 ## v2.1: Multi-account support
 
 This version adds the ability to link multiple Gmail/Outlook/IMAP accounts under one person and switch between them from Settings, without logging out.

@@ -250,6 +250,75 @@ def is_account_owned_by(owner_id, account_id):
     return account_id in get_linked_account_ids(owner_id)
 
 
+# ── Admin dashboard aggregates ──────────────────────────────────────────
+# These fetch raw rows and aggregate in Python rather than relying on
+# Postgres-side GROUP BY (which PostgREST/supabase-py doesn't expose
+# simply) — fine at FYP/small-deployment scale; revisit with a real SQL
+# view or RPC function if the row counts ever get large.
+def get_admin_overview():
+    users_res = supabase.table("users").select("id, email, mode, is_guest, created_at").execute()
+    users = users_res.data or []
+
+    scans_res = supabase.table("scan_history").select("result, created_at").execute()
+    scans = scans_res.data or []
+
+    mode_counts = {}
+    for u in users:
+        m = "guest" if u.get("is_guest") else (u.get("mode") or "unknown")
+        mode_counts[m] = mode_counts.get(m, 0) + 1
+
+    risk_counts = {"HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+    category_counts = {}
+    for s in scans:
+        result = s.get("result") or {}
+        level = result.get("risk_level", "UNKNOWN")
+        risk_counts[level] = risk_counts.get(level, 0) + 1
+        cat = result.get("category", "Unknown")
+        category_counts[cat] = category_counts.get(cat, 0) + 1
+
+    now = datetime.now(timezone.utc)
+    signups_7d = sum(1 for u in users if u.get("created_at") and _within_days(u["created_at"], now, 7))
+    signups_30d = sum(1 for u in users if u.get("created_at") and _within_days(u["created_at"], now, 30))
+    scans_7d = sum(1 for s in scans if s.get("created_at") and _within_days(s["created_at"], now, 7))
+    scans_30d = sum(1 for s in scans if s.get("created_at") and _within_days(s["created_at"], now, 30))
+
+    return {
+        "total_users": len(users),
+        "mode_counts": mode_counts,
+        "total_scans": len(scans),
+        "risk_counts": risk_counts,
+        "category_counts": category_counts,
+        "signups_7d": signups_7d,
+        "signups_30d": signups_30d,
+        "scans_7d": scans_7d,
+        "scans_30d": scans_30d,
+    }
+
+
+def _within_days(iso_ts, now, days):
+    try:
+        ts = datetime.fromisoformat(iso_ts.replace("Z", "+00:00"))
+        return (now - ts).days < days
+    except Exception:
+        return False
+
+
+def get_recent_users(limit=25):
+    res = supabase.table("users").select(
+        "id, email, name, mode, is_guest, created_at"
+    ).order("created_at", desc=True).limit(limit).execute()
+    users = res.data or []
+
+    # Attach a scan count per user (small N expected — fine to do per-row)
+    for u in users:
+        try:
+            count_res = supabase.table("scan_history").select("id", count="exact").eq("user_id", u["id"]).execute()
+            u["scan_count"] = count_res.count or 0
+        except Exception:
+            u["scan_count"] = None
+    return users
+
+
 # ── Scan history (replaces load_user_history / save_user_history) ─────
 def append_scan_result(user_id, result: dict):
     """Insert one scan result. Mirrors old append_scan_result's de-dupe-by-email_id

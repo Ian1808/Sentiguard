@@ -11,6 +11,7 @@ axios.defaults.withCredentials = true;
 export default function App() {
   const [user,    setUser]    = useState(null);
   const [mode,    setMode]    = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -19,6 +20,7 @@ export default function App() {
         if (r.data.logged_in) {
           setUser(r.data.user);
           setMode(r.data.mode);
+          setIsAdmin(!!r.data.is_admin);
         }
       })
       .catch(() => {})
@@ -30,8 +32,13 @@ export default function App() {
     // Mode is tracked via session, reload to sync
     if (u) {
       axios.get(`${API}/auth/user`).then(r => {
-        if (r.data.logged_in) setMode(r.data.mode);
+        if (r.data.logged_in) {
+          setMode(r.data.mode);
+          setIsAdmin(!!r.data.is_admin);
+        }
       });
+    } else {
+      setIsAdmin(false);
     }
   };
 
@@ -52,7 +59,7 @@ export default function App() {
         <Route path="/dashboard" element={
           !user ? <Navigate to="/"/> :
           isGuest ? <GuestDash user={user} setUser={handleSetUser}/> :
-          <Dashboard user={user} setUser={handleSetUser} mode={mode}/>
+          <Dashboard user={user} setUser={handleSetUser} mode={mode} isAdmin={isAdmin}/>
         }/>
       </Routes>
     </BrowserRouter>

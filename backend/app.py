@@ -4,6 +4,7 @@ from googleapiclient.discovery import build
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from ml_predictor import predict_email, retrain_with_sample
+import ml_predictor
 import supabase_store as store
 import requests, base64, re, os, traceback, imaplib, email as emaillib
 from email.header import decode_header
@@ -38,6 +39,18 @@ CORS(app, supports_credentials=True,
 GOOGLE_CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
 GOOGLE_CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 VIRUSTOTAL_API_KEY = os.environ["VIRUSTOTAL_API_KEY"]
+
+# Admin dashboard access — comma-separated list of emails. No separate
+# role system; whoever's email matches this list (case-insensitive) gets
+# access to /admin/* routes. Empty by default (admin dashboard simply
+# doesn't exist for anyone until this is set).
+ADMIN_EMAILS = set(
+    e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()
+)
+
+def is_admin():
+    email = session.get("user", {}).get("email", "")
+    return bool(email) and email.lower() in ADMIN_EMAILS
 
 # Microsoft OAuth (Outlook/Hotmail/Live) — optional, only required if you
 # want Outlook support. If unset, the /auth/microsoft/* routes return a
@@ -419,7 +432,7 @@ def get_user():
     if "user" not in session:
         return jsonify({"logged_in": False})
     return jsonify({"logged_in": True, "user": session["user"],
-                    "mode": session.get("mode", "guest")})
+                    "mode": session.get("mode", "guest"), "is_admin": is_admin()})
 
 
 @app.route("/auth/microsoft/login")
@@ -559,6 +572,35 @@ def remove_linked_account(account_id):
     try:
         store.unlink_account(owner_id, account_id)
         return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/stats")
+def admin_stats():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    try:
+        overview = store.get_admin_overview()
+        overview["model"] = {
+            "ensemble_accuracy": ml_predictor.MODEL_INFO.get("ensemble_acc"),
+            "trained_at": ml_predictor.MODEL_INFO.get("trained_at"),
+        }
+        return jsonify(overview)
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/users")
+def admin_users():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    try:
+        limit = min(int(request.args.get("limit", 25)), 200)
+        users = store.get_recent_users(limit=limit)
+        return jsonify({"users": users})
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500

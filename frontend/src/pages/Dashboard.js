@@ -3,7 +3,7 @@ import axios from 'axios';
 import { API } from '../utils/api';
 import {
   Mail, BarChart2, LogOut, RefreshCw, Menu, X,
-  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square, Settings, ArrowLeft
+  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square, Settings, ArrowLeft, ShieldAlert
 } from 'lucide-react';
 import EmailList from '../components/EmailList';
 import AnalysisPanel from '../components/AnalysisPanel';
@@ -12,6 +12,7 @@ import ExportModal from '../components/ExportModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import AboutPage from './AboutPage';
 import SettingsPage, { DEFAULT_SETTINGS } from './SettingsPage';
+import AdminDashboard from './AdminDashboard';
 import { exportPDF } from '../utils/exportPDF';
 import { exportCSV } from '../utils/exportCSV';
 
@@ -34,7 +35,7 @@ function useIsMobile() {
   return isMobile;
 }
 
-export default function Dashboard({ user, setUser, mode }) {
+export default function Dashboard({ user, setUser, mode, isAdmin }) {
   const isMobile = useIsMobile();
   const isImap = mode === 'imap';
   const isGmail = mode === 'user';
@@ -627,6 +628,7 @@ export default function Dashboard({ user, setUser, mode }) {
             { id: 'inbox', label: 'Inbox Scanner', icon: <Mail size={14} /> },
             { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={14} /> },
             { id: 'settings', label: 'Settings', icon: <Settings size={14} /> },
+            ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <ShieldAlert size={14} /> }] : []),
             { id: 'about', label: 'About', icon: <Info size={14} /> },
           ].map(item => (
             <button key={item.id} onClick={() => { setView(item.id); if (isMobile) setSidebarOpen(false); }}
@@ -678,7 +680,7 @@ export default function Dashboard({ user, setUser, mode }) {
           )}
 
           <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
-            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : view === 'settings' ? '⚙️ Settings' : 'ℹ️ About'}
+            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : view === 'settings' ? '⚙️ Settings' : view === 'admin' ? '🛡️ Admin' : 'ℹ️ About'}
           </span>
 
           {totalScans > 0 && view === 'inbox' && !isMobile && (
@@ -766,7 +768,9 @@ export default function Dashboard({ user, setUser, mode }) {
 
         {/* Content */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', minWidth: 0 }}>
-          {view === 'about' ? <AboutPage /> : view === 'settings' ? (
+          {view === 'about' ? <AboutPage /> : view === 'admin' ? (
+            isAdmin ? <AdminDashboard /> : <div style={{ padding: 24, color: 'var(--text-muted)' }}>Not authorized.</div>
+          ) : view === 'settings' ? (
             <SettingsPage settings={settings} onChange={updateSettings} user={user} mode={mode}
               onClearCache={clearInboxCache} onClearHistory={() => setConfirmDialog('clearHistory')}
               historyCount={scanHistory.length} />
@@ -808,6 +812,7 @@ export default function Dashboard({ user, setUser, mode }) {
               { id: 'inbox', label: 'Inbox', icon: <Mail size={18} /> },
               { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={18} /> },
               { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
+              ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <ShieldAlert size={18} /> }] : []),
               { id: 'about', label: 'About', icon: <Info size={18} /> },
             ].map(item => (
               <button key={item.id} onClick={() => { setView(item.id); setMobilePanel('list'); }}

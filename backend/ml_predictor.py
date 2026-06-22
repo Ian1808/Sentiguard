@@ -4,6 +4,7 @@ Loads trained models and provides prediction + retraining functions.
 """
 
 import os, re, json, pickle
+from datetime import datetime
 import numpy as np
 import pandas as pd
 
@@ -24,9 +25,11 @@ _ensemble_lr    = None
 _ensemble_cnb   = None
 _ensemble_svc   = None
 _ensemble_w     = [0.50, 0.25, 0.25]
+MODEL_INFO = {"ensemble_acc": None, "trained_at": None}
 
 try:
-    with open(os.path.join(MODELS_DIR, "email_ensemble.pkl"), "rb") as f:
+    _ensemble_path = os.path.join(MODELS_DIR, "email_ensemble.pkl")
+    with open(_ensemble_path, "rb") as f:
         _ens = pickle.load(f)
         _ensemble_tfidf = _ens["tfidf"]
         _ensemble_lr    = _ens["lr"]
@@ -34,6 +37,8 @@ try:
         _ensemble_svc   = _ens["svc"]
         _ensemble_w     = _ens.get("weights", [0.50, 0.25, 0.25])
         _ensemble       = True
+        MODEL_INFO["ensemble_acc"] = _ens.get("ensemble_acc")
+        MODEL_INFO["trained_at"] = datetime.fromtimestamp(os.path.getmtime(_ensemble_path)).isoformat()
         print("[ML] Ensemble model loaded (LR + CNB + SVC)")
 except Exception as e:
     print(f"[ML] Ensemble not found, using single model: {e}")
