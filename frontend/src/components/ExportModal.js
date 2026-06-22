@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { X, FileText, FileSpreadsheet, Download } from 'lucide-react';
+import { X, FileText, FileSpreadsheet, Download, CheckSquare, Square } from 'lucide-react';
 
 const RISK_COLORS = { HIGH: '#f87171', MEDIUM: '#fbbf24', LOW: '#4ade80' };
 
@@ -26,36 +26,63 @@ function sortScans(scans, sortId) {
   }
 }
 
+// Give every scan a stable, unique key — `ts` alone isn't guaranteed unique
+// (two scans could land in the same millisecond), which was causing the
+// selection state to behave unpredictably when toggling individual rows.
+function withKeys(scans) {
+  return scans.map((s, i) => ({ ...s, _key: `${s.email_id || 'x'}_${s.ts || 0}_${i}` }));
+}
+
 export default function ExportModal({ scanHistory, onClose, onExport }) {
   const [format, setFormat] = useState('pdf');
   const [sortId, setSortId] = useState('risk_desc');
-  const [riskFilter, setRiskFilter] = useState({ HIGH: true, MEDIUM: true, LOW: true });
-  // Individual overrides on top of the risk filter — lets someone uncheck
-  // one specific email without losing the rest of that risk tier.
-  const [excluded, setExcluded] = useState(new Set());
 
-  const filtered = useMemo(
-    () => scanHistory.filter(s => riskFilter[s.risk_level] && !excluded.has(s.ts)),
-    [scanHistory, riskFilter, excluded]
-  );
-  const sorted = useMemo(() => sortScans(filtered, sortId), [filtered, sortId]);
+  const keyedHistory = useMemo(() => withKeys(scanHistory), [scanHistory]);
+
+  // Single source of truth: which scans are selected, by their stable key.
+  // Starts with everything selected — exporting "everything by default,
+  // narrow down if you want" is the expected behavior.
+  const [selected, setSelected] = useState(() => new Set(keyedHistory.map(s => s._key)));
+
+  const sortedAll = useMemo(() => sortScans(keyedHistory, sortId), [keyedHistory, sortId]);
+  const sortedSelected = useMemo(() => sortedAll.filter(s => selected.has(s._key)), [sortedAll, selected]);
 
   const counts = {
-    HIGH: scanHistory.filter(s => s.risk_level === 'HIGH').length,
-    MEDIUM: scanHistory.filter(s => s.risk_level === 'MEDIUM').length,
-    LOW: scanHistory.filter(s => s.risk_level === 'LOW').length,
+    HIGH: keyedHistory.filter(s => s.risk_level === 'HIGH').length,
+    MEDIUM: keyedHistory.filter(s => s.risk_level === 'MEDIUM').length,
+    LOW: keyedHistory.filter(s => s.risk_level === 'LOW').length,
+  };
+  const selectedCounts = {
+    HIGH: sortedSelected.filter(s => s.risk_level === 'HIGH').length,
+    MEDIUM: sortedSelected.filter(s => s.risk_level === 'MEDIUM').length,
+    LOW: sortedSelected.filter(s => s.risk_level === 'LOW').length,
   };
 
-  const toggleRisk = (level) => setRiskFilter(prev => ({ ...prev, [level]: !prev[level] }));
-  const toggleOne = (ts) => setExcluded(prev => {
+  const toggleOne = (key) => setSelected(prev => {
     const next = new Set(prev);
-    next.has(ts) ? next.delete(ts) : next.add(ts);
+    next.has(key) ? next.delete(key) : next.add(key);
     return next;
   });
 
+  // Risk-tier buttons are bulk-select shortcuts that act on the SAME
+  // selection set the checkboxes use — not a separate filter layer. Clicking
+  // a tier that's fully selected deselects it; otherwise selects all of it.
+  const toggleTier = (level) => {
+    const tierKeys = keyedHistory.filter(s => s.risk_level === level).map(s => s._key);
+    const allSelected = tierKeys.length > 0 && tierKeys.every(k => selected.has(k));
+    setSelected(prev => {
+      const next = new Set(prev);
+      tierKeys.forEach(k => allSelected ? next.delete(k) : next.add(k));
+      return next;
+    });
+  };
+
+  const selectAll = () => setSelected(new Set(keyedHistory.map(s => s._key)));
+  const selectNone = () => setSelected(new Set());
+
   const handleExport = () => {
-    if (!sorted.length) return;
-    onExport(format, sorted);
+    if (!sortedSelected.length) return;
+    onExport(format, sortedSelected);
     onClose();
   };
 
@@ -68,7 +95,7 @@ export default function ExportModal({ scanHistory, onClose, onExport }) {
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--bg-border)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Export Report</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{sorted.length} of {scanHistory.length} scans selected</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{sortedSelected.length} of {scanHistory.length} scans selected</div>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
             <X size={18} />
@@ -112,42 +139,55 @@ export default function ExportModal({ scanHistory, onClose, onExport }) {
             </select>
           </div>
 
-          {/* Risk filter */}
+          {/* Risk tier quick-select — these directly toggle the same
+              selection used by the checkboxes below, not a separate filter */}
           <div style={{ marginBottom: 14 }}>
-            <div className="section-label" style={{ marginBottom: 8 }}>Include Risk Levels</div>
+            <div className="section-label" style={{ marginBottom: 8 }}>Select by Risk Level</div>
             <div style={{ display: 'flex', gap: 8 }}>
-              {['HIGH', 'MEDIUM', 'LOW'].map(level => (
-                <button key={level} onClick={() => toggleRisk(level)}
-                  style={{
-                    flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
-                    padding: '8px 10px', borderRadius: 8, cursor: 'pointer',
-                    border: riskFilter[level] ? `1px solid ${RISK_COLORS[level]}55` : '1px solid var(--bg-border)',
-                    background: riskFilter[level] ? `${RISK_COLORS[level]}14` : 'var(--bg-elevated)',
-                    opacity: counts[level] ? 1 : 0.4,
-                  }}
-                  disabled={!counts[level]}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: riskFilter[level] ? RISK_COLORS[level] : 'var(--text-muted)' }}>{level}</span>
-                  <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{counts[level]} scans</span>
-                </button>
-              ))}
+              {['HIGH', 'MEDIUM', 'LOW'].map(level => {
+                const allOn = counts[level] > 0 && selectedCounts[level] === counts[level];
+                return (
+                  <button key={level} onClick={() => toggleTier(level)}
+                    style={{
+                      flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                      padding: '8px 10px', borderRadius: 8, cursor: 'pointer',
+                      border: allOn ? `1px solid ${RISK_COLORS[level]}55` : '1px solid var(--bg-border)',
+                      background: allOn ? `${RISK_COLORS[level]}14` : 'var(--bg-elevated)',
+                      opacity: counts[level] ? 1 : 0.4,
+                    }}
+                    disabled={!counts[level]}>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: allOn ? RISK_COLORS[level] : 'var(--text-muted)' }}>{level}</span>
+                    <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{selectedCounts[level]}/{counts[level]} selected</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Individual selection list */}
           <div>
-            <div className="section-label" style={{ marginBottom: 8 }}>
-              Fine-tune Selection ({sorted.length} included)
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span className="section-label">Fine-tune Selection</span>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button onClick={selectAll} style={{ background: 'none', border: 'none', color: 'var(--accent-light)', fontSize: 10.5, cursor: 'pointer', textDecoration: 'underline' }}>
+                  Select all
+                </button>
+                <button onClick={selectNone} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 10.5, cursor: 'pointer', textDecoration: 'underline' }}>
+                  Select none
+                </button>
+              </div>
             </div>
             <div style={{ border: '1px solid var(--bg-border)', borderRadius: 8, maxHeight: 220, overflowY: 'auto' }}>
-              {sortScans(scanHistory.filter(s => riskFilter[s.risk_level]), sortId).map((s, i) => {
-                const isExcluded = excluded.has(s.ts);
+              {sortedAll.map(s => {
+                const isOn = selected.has(s._key);
                 return (
-                  <label key={s.ts || i} style={{
-                    display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', fontSize: 11,
+                  <label key={s._key} onClick={() => toggleOne(s._key)} style={{
+                    display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', fontSize: 11,
                     borderBottom: '1px solid var(--bg-border)', cursor: 'pointer',
-                    opacity: isExcluded ? 0.45 : 1,
+                    opacity: isOn ? 1 : 0.45,
                   }}>
-                    <input type="checkbox" checked={!isExcluded} onChange={() => toggleOne(s.ts)} style={{ flexShrink: 0 }} />
+                    {isOn ? <CheckSquare size={14} color="var(--accent-light)" style={{ flexShrink: 0 }} />
+                          : <Square size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />}
                     <span style={{
                       fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 99, flexShrink: 0,
                       color: RISK_COLORS[s.risk_level], background: `${RISK_COLORS[s.risk_level]}1a`,
@@ -158,9 +198,9 @@ export default function ExportModal({ scanHistory, onClose, onExport }) {
                   </label>
                 );
               })}
-              {!scanHistory.filter(s => riskFilter[s.risk_level]).length && (
+              {!sortedAll.length && (
                 <div style={{ padding: 16, textAlign: 'center', fontSize: 11, color: 'var(--text-muted)' }}>
-                  No scans match the selected risk levels.
+                  No scan history to export yet.
                 </div>
               )}
             </div>
@@ -170,9 +210,9 @@ export default function ExportModal({ scanHistory, onClose, onExport }) {
         {/* Footer */}
         <div style={{ padding: '14px 20px', borderTop: '1px solid var(--bg-border)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="btn btn-secondary" onClick={onClose} style={{ fontSize: 12 }}>Cancel</button>
-          <button className="btn btn-primary" onClick={handleExport} disabled={!sorted.length}
+          <button className="btn btn-primary" onClick={handleExport} disabled={!sortedSelected.length}
             style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Download size={13} /> Export {sorted.length ? `(${sorted.length})` : ''}
+            <Download size={13} /> Export {sortedSelected.length ? `(${sortedSelected.length})` : ''}
           </button>
         </div>
       </div>

@@ -343,6 +343,18 @@ html { -webkit-text-size-adjust: 100%; }
   }
 }
 
+/* ── App shell height: 100vh is unreliable on mobile browsers, since the
+   address bar dynamically shows/hides on scroll, changing the actual
+   visible viewport without firing a resize the same way every time — this
+   was why the bottom nav appeared to randomly show/hide. 100dvh tracks the
+   real visible viewport and is well-supported on modern mobile browsers. */
+.app-shell {
+  height: 100vh;
+}
+@supports (height: 100dvh) {
+  .app-shell { height: 100dvh; }
+}
+
 /* ── Recharts: prevent overflow on mobile ── */
 @media (max-width: 480px) {
   .recharts-wrapper {

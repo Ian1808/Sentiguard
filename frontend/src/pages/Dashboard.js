@@ -441,7 +441,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const ModeIcon = isImap ? Server : Mail;
 
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg-base)' }}>
+    <div className="app-shell" style={{ display: 'flex', overflow: 'hidden', background: 'var(--bg-base)' }}>
 
       {/* ── Toast notifications ── */}
       {toasts.length > 0 && (
@@ -704,9 +704,9 @@ export default function Dashboard({ user, setUser, mode }) {
             <Search size={11} color="var(--text-muted)" />
             <input value={filterQuery} onChange={e => setFilterQuery(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && (isGmail || isOutlook)) fetchAllIds(filterQuery); }}
-              placeholder={(isGmail || isOutlook) ? "Filter loaded emails — press Enter to search your whole inbox" : "Filter by subject, sender…"}
-              style={{ flex: 1, background: 'transparent', border: 'none', padding: '0', fontSize: 12, outline: 'none' }} />
-            {filterQuery && (isGmail || isOutlook) && (
+              placeholder={isMobile ? "Search emails…" : (isGmail || isOutlook) ? "Filter loaded emails — press Enter to search your whole inbox" : "Filter by subject, sender…"}
+              style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', padding: '0', fontSize: 12, outline: 'none' }} />
+            {filterQuery && (isGmail || isOutlook) && !isMobile && (
               <span style={{ fontSize: 9.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 3 }}>
                 <kbd style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 4, padding: '1px 5px', fontSize: 9 }}>↵</kbd> search inbox
               </span>
