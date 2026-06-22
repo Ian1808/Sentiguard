@@ -13,26 +13,45 @@ import hashlib
 from datetime import datetime, timezone
 
 from supabase import create_client, Client
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives import padding
+import secrets as _secrets
 
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_SERVICE_ROLE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
-# ── Encryption helpers (same XOR+base64 scheme as before, kept for
-#    at-rest protection of tokens/passwords even though Supabase already
-#    encrypts disks). Key is derived from SECRET_KEY. ─────────────────
+# ── Encryption: AES-128-CBC ─────────────────────────────────────────────
+# Replaces the old XOR cipher, which was trivially reversible (XOR with a
+# fixed-length repeating key leaks structure and is not real encryption —
+# fine as a placeholder, not for production credential storage).
+#
+# Key derivation: SHA-256(SECRET_KEY) truncated to 16 bytes (AES-128 key size).
+# Each encryption uses a fresh random 16-byte IV (required for CBC security —
+# reusing an IV across messages leaks information). Output format is
+# base64(IV || ciphertext), so the IV travels with the ciphertext and doesn't
+# need separate storage.
+#
+# NOTE: this changes the ciphertext format. Any tokens/passwords already
+# stored under the old XOR scheme will fail to decrypt after this upgrade —
+# affected users (Google/Microsoft/IMAP logins) will simply need to log in
+# again, which re-encrypts their tokens under the new scheme automatically.
 def _get_enc_key(secret_key: str) -> bytes:
-    return hashlib.sha256(secret_key.encode()).digest()
+    return hashlib.sha256(secret_key.encode()).digest()[:16]  # AES-128 = 16-byte key
 
 
 def encrypt(secret_key: str, data: str) -> str:
     if data is None:
         return None
     key = _get_enc_key(secret_key)
-    raw = data.encode("utf-8")
-    enc = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw))
-    return base64.b64encode(enc).decode()
+    iv = _secrets.token_bytes(16)
+    padder = padding.PKCS7(128).padder()
+    padded = padder.update(data.encode("utf-8")) + padder.finalize()
+    cipher = Cipher(algorithms.AES(key), modes.CBC(iv))
+    encryptor = cipher.encryptor()
+    ciphertext = encryptor.update(padded) + encryptor.finalize()
+    return base64.b64encode(iv + ciphertext).decode()
 
 
 def decrypt(secret_key: str, data: str) -> str:
@@ -40,8 +59,13 @@ def decrypt(secret_key: str, data: str) -> str:
         return None
     key = _get_enc_key(secret_key)
     raw = base64.b64decode(data.encode())
-    dec = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw))
-    return dec.decode("utf-8")
+    iv, ciphertext = raw[:16], raw[16:]
+    cipher = Cipher(algorithms.AES(key), modes.CBC(iv))
+    decryptor = cipher.decryptor()
+    padded = decryptor.update(ciphertext) + decryptor.finalize()
+    unpadder = padding.PKCS7(128).unpadder()
+    plain = unpadder.update(padded) + unpadder.finalize()
+    return plain.decode("utf-8")
 
 
 # ── User upsert / lookup ───────────────────────────────────────────────
