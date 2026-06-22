@@ -10,25 +10,28 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const POLL_OPTIONS = [
-  { value: 15000, label: 'Every 15 seconds' },
-  { value: 30000, label: 'Every 30 seconds' },
-  { value: 45000, label: 'Every 45 seconds (default)' },
-  { value: 60000, label: 'Every 1 minute' },
-  { value: 120000, label: 'Every 2 minutes' },
-  { value: 0, label: 'Off — check manually only' },
+  { value: 15000, label: '15 seconds' },
+  { value: 30000, label: '30 seconds' },
+  { value: 45000, label: '45 seconds (default)' },
+  { value: 60000, label: '1 minute' },
+  { value: 120000, label: '2 minutes' },
+  { value: 0, label: 'Off — manual only' },
 ];
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200];
 
 function Row({ icon, title, desc, children }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '14px 0', borderBottom: '1px solid var(--bg-border)' }}>
+    <div style={{
+      display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 10,
+      padding: '14px 0', borderBottom: '1px solid var(--bg-border)',
+    }}>
       <div style={{ marginTop: 2, flexShrink: 0, color: 'var(--accent-light)' }}>{icon}</div>
-      <div style={{ flex: 1 }}>
+      <div style={{ flex: '1 1 200px', minWidth: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 2 }}>{title}</div>
         {desc && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>{desc}</div>}
       </div>
-      <div style={{ flexShrink: 0 }}>{children}</div>
+      <div style={{ flexShrink: 0, maxWidth: '100%' }}>{children}</div>
     </div>
   );
 }
@@ -193,24 +196,35 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
                 <Plus size={12} /> Add IMAP account
               </button>
             </div>
+          </div>
+        )}
 
-            {imapLinkOpen && (
-              <form onSubmit={handleAddImap} style={{ marginTop: 12, padding: 12, background: 'var(--bg-base)', borderRadius: 8, border: '1px solid var(--bg-border)' }}>
+        {imapLinkOpen && (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+            onClick={e => { if (e.target === e.currentTarget) setImapLinkOpen(false); }}>
+            <div className="card fade-in" style={{ maxWidth: 380, width: '100%', padding: 22 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                <h3 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>Add IMAP Account</h3>
+                <button onClick={() => setImapLinkOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}>
+                  <X size={18} />
+                </button>
+              </div>
+              <form onSubmit={handleAddImap}>
                 <input value={imapEmail} onChange={e => setImapEmail(e.target.value)} placeholder="Email address"
-                  style={{ marginBottom: 8, fontSize: 12 }} required />
+                  style={{ marginBottom: 10, fontSize: 13 }} required autoFocus />
                 <input value={imapPassword} onChange={e => setImapPassword(e.target.value)} type="password" placeholder="Password / app password"
-                  style={{ marginBottom: 8, fontSize: 12 }} required />
-                {imapError && <div style={{ fontSize: 11, color: 'var(--red)', marginBottom: 8 }}>{imapError}</div>}
+                  style={{ marginBottom: 10, fontSize: 13 }} required />
+                {imapError && <div style={{ fontSize: 11.5, color: 'var(--red)', marginBottom: 10 }}>{imapError}</div>}
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="submit" className="btn btn-primary" style={{ fontSize: 11.5, flex: 1, justifyContent: 'center' }} disabled={imapBusy}>
-                    {imapBusy ? 'Linking…' : 'Link account'}
-                  </button>
-                  <button type="button" className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={() => setImapLinkOpen(false)}>
+                  <button type="button" className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setImapLinkOpen(false)}>
                     Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={imapBusy}>
+                    {imapBusy ? 'Linking…' : 'Link account'}
                   </button>
                 </div>
               </form>
-            )}
+            </div>
           </div>
         )}
 
@@ -232,7 +246,7 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
           <Row icon={<Clock size={15} />} title="Check frequency"
             desc="How often SentiGuard checks your mailbox for new messages in the background.">
             <select value={settings.pollIntervalMs} onChange={e => update({ pollIntervalMs: Number(e.target.value) })}
-              style={{ width: 'auto', fontSize: 12, padding: '6px 10px' }}>
+              style={{ width: 'auto', maxWidth: '100%', fontSize: 12, padding: '6px 10px' }}>
               {POLL_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </Row>
@@ -248,7 +262,7 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
           <Row icon={<ListFilter size={15} />} title="Default emails shown"
             desc="How many emails load by default when you open the inbox. You can still adjust the slider per session.">
             <select value={settings.defaultPageSize} onChange={e => update({ defaultPageSize: Number(e.target.value) })}
-              style={{ width: 'auto', fontSize: 12, padding: '6px 10px' }}>
+              style={{ width: 'auto', maxWidth: '100%', fontSize: 12, padding: '6px 10px' }}>
               {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n} emails</option>)}
             </select>
           </Row>

@@ -3,7 +3,7 @@ import axios from 'axios';
 import { API } from '../utils/api';
 import {
   Mail, BarChart2, LogOut, RefreshCw, Menu, X,
-  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square, Settings
+  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square, Settings, ArrowLeft
 } from 'lucide-react';
 import EmailList from '../components/EmailList';
 import AnalysisPanel from '../components/AnalysisPanel';
@@ -93,6 +93,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const [bulkScanning, setBulkScanning] = useState(false);
   const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
   const bulkCancelRef = useRef(false);
+  const bulkAbortControllerRef = useRef(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
 
@@ -374,8 +375,10 @@ export default function Dashboard({ user, setUser, mode }) {
     setBulkProgress({ done: 0, total: unscanned.length });
     for (let i = 0; i < unscanned.length; i++) {
       if (bulkCancelRef.current) break;
+      const controller = new AbortController();
+      bulkAbortControllerRef.current = controller;
       try {
-        const r = await axios.post(`${API}/analyse/${unscanned[i].id}`);
+        const r = await axios.post(`${API}/analyse/${unscanned[i].id}`, null, { signal: controller.signal });
         if (!r.data.error) {
           setRiskBadges(prev => ({ ...prev, [unscanned[i].id]: r.data.risk_level }));
           setScanHistory(prev => {
@@ -385,9 +388,11 @@ export default function Dashboard({ user, setUser, mode }) {
             return updated;
           });
         }
-      } catch (_) { }
+      } catch (_) { /* aborted or failed — either way, move on (or stop, if cancelled) */ }
+      if (bulkCancelRef.current) break; // stop immediately if cancelled mid-request, don't count this one as "done"
       setBulkProgress({ done: i + 1, total: unscanned.length });
     }
+    bulkAbortControllerRef.current = null;
     setBulkScanning(false);
     if (selectMode) { setSelectMode(false); setSelectedIds(new Set()); }
   };
@@ -658,24 +663,35 @@ export default function Dashboard({ user, setUser, mode }) {
 
         {/* Top bar */}
         <header style={{ padding: '0 12px', height: 50, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--bg-border)', background: 'var(--bg-surface)', flexShrink: 0 }}>
-          <button onClick={() => setSidebarOpen(o => !o)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0 }}>
-            <Menu size={18} />
-          </button>
-
-          {/* Mobile: back button when viewing analysis */}
-          {isMobile && view === 'inbox' && mobilePanel === 'analysis' && (
-            <button onClick={() => setMobilePanel('list')}
-              style={{ background: 'none', border: 'none', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-              ← Back
+          {!(isMobile && view === 'inbox' && mobilePanel === 'analysis') && (
+            <button onClick={() => setSidebarOpen(o => !o)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0 }}>
+              <Menu size={18} />
             </button>
           )}
 
-          <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {/* Mobile: prominent back button replaces the hamburger when viewing analysis */}
+          {isMobile && view === 'inbox' && mobilePanel === 'analysis' && (
+            <button onClick={() => setMobilePanel('list')}
+              style={{ background: 'none', border: 'none', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0, padding: '6px 4px 6px 0' }}>
+              <ArrowLeft size={18} /> Back
+            </button>
+          )}
+
+          <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>
             {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : view === 'settings' ? '⚙️ Settings' : 'ℹ️ About'}
           </span>
 
           {totalScans > 0 && view === 'inbox' && !isMobile && (
             <span className="badge badge-accent">{totalScans} scanned</span>
+          )}
+
+          {/* Mobile: quick access to actions that would otherwise require
+              opening the sidebar drawer */}
+          {isMobile && !(view === 'inbox' && mobilePanel === 'analysis') && (
+            <button onClick={() => setConfirmDialog('logout')} title="Log out"
+              style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0, display: 'flex', padding: 6 }}>
+              <LogOut size={17} />
+            </button>
           )}
         </header>
 
@@ -690,7 +706,7 @@ export default function Dashboard({ user, setUser, mode }) {
               </button>
             )}
             {bulkScanning ? (
-              <button onClick={() => bulkCancelRef.current = true} className="btn btn-secondary"
+              <button onClick={() => { bulkCancelRef.current = true; bulkAbortControllerRef.current?.abort(); }} className="btn btn-secondary"
                 style={{ fontSize: 13, padding: '10px 18px', color: 'var(--red)', fontWeight: 600 }}>
                 ✕ Stop ({bulkProgress.done}/{bulkProgress.total})
               </button>
