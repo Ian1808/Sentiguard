@@ -3,13 +3,14 @@ import axios from 'axios';
 import { API } from '../utils/api';
 import {
   Mail, BarChart2, LogOut, RefreshCw, Menu, X,
-  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square
+  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square, Settings
 } from 'lucide-react';
 import EmailList from '../components/EmailList';
 import AnalysisPanel from '../components/AnalysisPanel';
 import DashboardStats from '../components/DashboardStats';
 import ExportModal from '../components/ExportModal';
 import AboutPage from './AboutPage';
+import SettingsPage, { DEFAULT_SETTINGS } from './SettingsPage';
 import { exportPDF } from '../utils/exportPDF';
 import { exportCSV } from '../utils/exportCSV';
 
@@ -48,13 +49,33 @@ export default function Dashboard({ user, setUser, mode }) {
   const cacheKey = user?.email ? `sentiguard_inbox_${mode}_${user.email}` : null;
   const CACHE_MAX_AGE_MS = 30 * 60 * 1000; // 30 min — stale cache is ignored entirely
 
+  // ── User preferences (per-account, saved on this device) ──────
+  const settingsKey = user?.email ? `sentiguard_settings_${user.email}` : null;
+  const [settings, setSettings] = useState(() => {
+    if (!settingsKey) return DEFAULT_SETTINGS;
+    try {
+      const raw = localStorage.getItem(settingsKey);
+      return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    } catch (_) { return DEFAULT_SETTINGS; }
+  });
+  const updateSettings = (next) => {
+    setSettings(next);
+    if (settingsKey) {
+      try { localStorage.setItem(settingsKey, JSON.stringify(next)); } catch (_) { /* ignore */ }
+    }
+  };
+  const clearInboxCache = () => {
+    if (cacheKey) { try { localStorage.removeItem(cacheKey); } catch (_) {} }
+    showToast('Cached inbox cleared');
+  };
+
   const [allIds, setAllIds] = useState([]);
   const [totalIds, setTotalIds] = useState(0);
   const [idsTruncated, setIdsTruncated] = useState(false);
   const [idsLoading, setIdsLoading] = useState(true);
   const [emails, setEmails] = useState([]);
   const [emailsLoading, setEmailsLoading] = useState(false);
-  const [showCount, setShowCount] = useState(50);
+  const [showCount, setShowCount] = useState(settings.defaultPageSize || 50);
   const sliderTimer = useRef(null);
 
   const [filterQuery, setFilterQuery] = useState('');
@@ -144,7 +165,7 @@ export default function Dashboard({ user, setUser, mode }) {
   }, [cacheKey, allIds, totalIds, showCount]);
 
   const fetchAllIds = async (gmailQ = '', { silent = false, full = false } = {}) => {
-    if (!silent) { setIdsLoading(true); setEmails([]); setAllIds([]); setShowCount(50); }
+    if (!silent) { setIdsLoading(true); setEmails([]); setAllIds([]); setShowCount(settings.defaultPageSize); }
     try {
       setLastCheckedAt(Date.now());
       if (isImap) {
@@ -153,7 +174,7 @@ export default function Dashboard({ user, setUser, mode }) {
         fetched.forEach(e => emailCacheMapRef.current.set(e.id, e));
         const ids = fetched.map(e => e.id);
         const total = r.data.total || fetched.length;
-        const sc = silent ? Math.min(Math.max(showCount, 50), ids.length) : Math.min(50, ids.length);
+        const sc = silent ? Math.min(Math.max(showCount, settings.defaultPageSize), ids.length) : Math.min(settings.defaultPageSize, ids.length);
         setAllIds(ids);
         setTotalIds(total);
         setEmails(fetched);
@@ -166,7 +187,7 @@ export default function Dashboard({ user, setUser, mode }) {
         const endpoint = full ? `${base}${gmailQ ? '&' : '?'}full=1` : base;
         const r = await axios.get(endpoint);
         const ids = r.data.ids || [];
-        const sc = silent ? Math.min(Math.max(showCount, 50), ids.length || showCount) : Math.min(50, ids.length);
+        const sc = silent ? Math.min(Math.max(showCount, settings.defaultPageSize), ids.length || showCount) : Math.min(settings.defaultPageSize, ids.length);
         setAllIds(ids);
         setTotalIds(ids.length);
         setIdsTruncated(!!r.data.truncated);
@@ -214,7 +235,7 @@ export default function Dashboard({ user, setUser, mode }) {
   // automatically — no manual refresh needed. Only fetches the ID list
   // (cheap) on each tick; full details are only fetched for genuinely
   // new ids, same incremental-fetch path used elsewhere.
-  const NEW_EMAIL_POLL_MS = 45000;
+  const NEW_EMAIL_POLL_MS = settings.pollIntervalMs;
   const checkForNewEmails = useCallback(async () => {
     try {
       setLastCheckedAt(Date.now());
@@ -231,9 +252,11 @@ export default function Dashboard({ user, setUser, mode }) {
           persistCache(merged, r.data.total || merged.length, undefined);
           return merged;
         });
-        showToast(`${newOnes.length} new email${newOnes.length > 1 ? 's' : ''} arrived`);
-        setNewIds(new Set(newOnes.map(e => e.id)));
-        setTimeout(() => setNewIds(new Set()), 3000);
+        if (settings.notificationsEnabled) {
+          showToast(`${newOnes.length} new email${newOnes.length > 1 ? 's' : ''} arrived`);
+          setNewIds(new Set(newOnes.map(e => e.id)));
+          setTimeout(() => setNewIds(new Set()), 3000);
+        }
       } else {
         const r = await axios.get(`${API}/emails/ids`);
         const freshIds = r.data.ids || [];
@@ -252,9 +275,11 @@ export default function Dashboard({ user, setUser, mode }) {
               setEmails(prevEmails => [...ordered, ...prevEmails]);
               setShowCount(prevCount => prevCount + ordered.length);
               persistCache(freshIds, freshIds.length, undefined);
-              showToast(`${ordered.length} new email${ordered.length > 1 ? 's' : ''} arrived`);
-              setNewIds(new Set(newIds));
-              setTimeout(() => setNewIds(new Set()), 3000);
+              if (settings.notificationsEnabled) {
+                showToast(`${ordered.length} new email${ordered.length > 1 ? 's' : ''} arrived`);
+                setNewIds(new Set(newIds));
+                setTimeout(() => setNewIds(new Set()), 3000);
+              }
             })
             .catch(err => console.error(err));
 
@@ -263,13 +288,13 @@ export default function Dashboard({ user, setUser, mode }) {
         });
       }
     } catch (e) { console.error(e); }
-  }, [isImap, persistCache, showToast]);
+  }, [isImap, persistCache, showToast, settings.notificationsEnabled]);
 
   useEffect(() => {
-    if (idsLoading) return; // don't start polling until the first load is done
+    if (idsLoading || !NEW_EMAIL_POLL_MS) return; // 0 = polling disabled in settings
     const interval = setInterval(checkForNewEmails, NEW_EMAIL_POLL_MS);
     return () => clearInterval(interval);
-  }, [idsLoading, checkForNewEmails]);
+  }, [idsLoading, checkForNewEmails, NEW_EMAIL_POLL_MS]);
 
   const loadHistory = async () => {
     try {
@@ -585,6 +610,7 @@ export default function Dashboard({ user, setUser, mode }) {
           {[
             { id: 'inbox', label: 'Inbox Scanner', icon: <Mail size={14} /> },
             { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={14} /> },
+            { id: 'settings', label: 'Settings', icon: <Settings size={14} /> },
             { id: 'about', label: 'SentiGuard v2.0', icon: <Info size={14} /> },
           ].map(item => (
             <button key={item.id} onClick={() => { setView(item.id); if (isMobile) setSidebarOpen(false); }}
@@ -638,7 +664,7 @@ export default function Dashboard({ user, setUser, mode }) {
           )}
 
           <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : 'ℹ️ SentiGuard v2.0'}
+            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : view === 'settings' ? '⚙️ Settings' : 'ℹ️ SentiGuard v2.0'}
           </span>
 
           {totalScans > 0 && view === 'inbox' && !isMobile && (
@@ -719,7 +745,9 @@ export default function Dashboard({ user, setUser, mode }) {
 
         {/* Content */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', minWidth: 0 }}>
-          {view === 'about' ? <AboutPage /> : view === 'stats' ? (
+          {view === 'about' ? <AboutPage /> : view === 'settings' ? (
+            <SettingsPage settings={settings} onChange={updateSettings} user={user} mode={mode} onClearCache={clearInboxCache} />
+          ) : view === 'stats' ? (
             <DashboardStats scanHistory={scanHistory} onClear={handleClearHistory} onDeleteItems={handleDeleteItems} />
           ) : (
             <>
@@ -756,6 +784,7 @@ export default function Dashboard({ user, setUser, mode }) {
             {[
               { id: 'inbox', label: 'Inbox', icon: <Mail size={18} /> },
               { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={18} /> },
+              { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
               { id: 'about', label: 'SentiGuard v2.0', icon: <Info size={18} /> },
             ].map(item => (
               <button key={item.id} onClick={() => { setView(item.id); setMobilePanel('list'); }}
