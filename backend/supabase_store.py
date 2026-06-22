@@ -10,7 +10,7 @@ to the frontend.
 import os
 import base64
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from supabase import create_client, Client
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -317,6 +317,54 @@ def get_recent_users(limit=25):
         except Exception:
             u["scan_count"] = None
     return users
+
+
+def get_admin_scan_trend(days=30):
+    """Daily scan counts across ALL users for the last N days — for an
+    admin-wide trend chart, distinct from the per-user one already on the
+    regular dashboard."""
+    res = supabase.table("scan_history").select("created_at, result").execute()
+    rows = res.data or []
+    now = datetime.now(timezone.utc)
+    buckets = {}
+    for i in range(days):
+        day = (now - timedelta(days=days - 1 - i)).date().isoformat()
+        buckets[day] = {"date": day, "total": 0, "high": 0}
+    for r in rows:
+        ts = r.get("created_at")
+        if not ts:
+            continue
+        try:
+            day = datetime.fromisoformat(ts.replace("Z", "+00:00")).date().isoformat()
+        except Exception:
+            continue
+        if day in buckets:
+            buckets[day]["total"] += 1
+            if (r.get("result") or {}).get("risk_level") == "HIGH":
+                buckets[day]["high"] += 1
+    return list(buckets.values())
+
+
+def get_top_flagged_senders(limit=10):
+    """Senders that show up most often in HIGH-risk scans, across all
+    users — a genuinely useful 'who's attacking us most' view."""
+    res = supabase.table("scan_history").select("result").execute()
+    rows = res.data or []
+    counts = {}
+    for r in rows:
+        result = r.get("result") or {}
+        if result.get("risk_level") != "HIGH":
+            continue
+        sender = (result.get("sender") or "Unknown").strip()
+        counts[sender] = counts.get(sender, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+    return [{"sender": s, "count": c} for s, c in ranked]
+
+
+def delete_user_account(user_id):
+    """Permanently deletes a user row. scan_history and linked_accounts
+    rows referencing this id cascade-delete via their FK constraints."""
+    supabase.table("users").delete().eq("id", user_id).execute()
 
 
 # ── Scan history (replaces load_user_history / save_user_history) ─────

@@ -19,6 +19,7 @@ os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
 os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
 
 app = Flask(__name__)
+APP_START_TIME = datetime.now(timezone.utc)
 app.secret_key = os.environ["SECRET_KEY"]
 
 # Frontend now lives on Vercel — this backend no longer serves the React
@@ -587,6 +588,14 @@ def admin_stats():
             "ensemble_accuracy": ml_predictor.MODEL_INFO.get("ensemble_acc"),
             "trained_at": ml_predictor.MODEL_INFO.get("trained_at"),
         }
+        overview["scan_trend"] = store.get_admin_scan_trend(days=30)
+        overview["top_flagged_senders"] = store.get_top_flagged_senders(limit=10)
+        uptime_seconds = (datetime.now(timezone.utc) - APP_START_TIME).total_seconds()
+        overview["system"] = {
+            "uptime_seconds": int(uptime_seconds),
+            "virustotal_cache_size": len(_url_cache),
+            "virustotal_cache_max": URL_CACHE_MAX,
+        }
         return jsonify(overview)
     except Exception as e:
         print(traceback.format_exc())
@@ -599,8 +608,25 @@ def admin_users():
         return jsonify({"error": "Admin access required"}), 403
     try:
         limit = min(int(request.args.get("limit", 25)), 200)
-        users = store.get_recent_users(limit=limit)
+        search = request.args.get("q", "").strip().lower()
+        users = store.get_recent_users(limit=200 if search else limit)
+        if search:
+            users = [u for u in users if search in (u.get("email") or "").lower()][:limit]
         return jsonify({"users": users})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/users/<user_id>", methods=["DELETE"])
+def admin_delete_user(user_id):
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    if user_id == session.get("user", {}).get("id"):
+        return jsonify({"error": "You can't delete your own account from here — use Settings instead"}), 400
+    try:
+        store.delete_user_account(user_id)
+        return jsonify({"success": True})
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
