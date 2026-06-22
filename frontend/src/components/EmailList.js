@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Mail, Loader, Zap, ScanLine, ThumbsUp, Flag, ChevronDown } from 'lucide-react';
+import { Mail, Loader, Zap, ScanLine, ThumbsUp, Flag, ChevronDown, CheckSquare, Square } from 'lucide-react';
 
 const RISK = {
   HIGH:   { bg:'rgba(248,113,113,0.08)', border:'rgba(248,113,113,0.4)', text:'#f87171', dot:'🔴', lbl:'HIGH'   },
