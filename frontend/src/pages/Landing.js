@@ -192,7 +192,7 @@ export default function Landing({ setUser }) {
               <Mail size={15}/> {loading ? 'Connecting…' : 'Sign in with Google'}
             </button>
             <p style={{ fontSize:11, color:'var(--text-muted)', textAlign:'center', marginTop:10 }}>
-              Read-only · No emails stored on our server
+              Read-only access · Scan results saved to your history
             </p>
           </div>
         )}

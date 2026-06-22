@@ -70,7 +70,7 @@ export default function AboutPage() {
             fontSize: '0.5em', fontWeight: 700, color: 'var(--accent-light)',
             background: 'var(--accent-glow)', border: '1px solid var(--accent-border)',
             borderRadius: 99, padding: '3px 10px', verticalAlign: 'middle', marginLeft: 6,
-          }}>v2.1</span></h1>
+          }}>v2.2</span></h1>
           <p style={{
             fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7,
             maxWidth: 520, margin: '0 auto 14px'
@@ -85,7 +85,7 @@ export default function AboutPage() {
         {/* Info chips */}
         <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))', gap:10, marginBottom:20 }}>
           {[
-            { label: 'Version', value: 'SentiGuard v2.1' },
+            { label: 'Version', value: 'SentiGuard v2.2' },
             { label: 'Model accuracy', value: '98.93% on held-out test data' },
             { label: 'Languages', value: 'English & Bahasa Malaysia' },
             { label: 'Threat intelligence', value: 'VirusTotal (90+ scanners)' },
