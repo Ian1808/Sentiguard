@@ -28,6 +28,16 @@ export default function Dashboard({ user, setUser, mode }) {
   const isGmail = mode === 'user';
   const isOutlook = mode === 'outlook';
 
+  // In-session cache of already-fetched email details, keyed by email id.
+  // Prevents re-fetching emails that are already loaded when "load more"
+  // increases showCount, or when the slider moves back and forth.
+  const emailCacheMapRef = useRef(new Map());
+  // localStorage key for persisting the inbox across page reloads/tab
+  // reopens — scoped per user + login mode so different accounts don't
+  // collide.
+  const cacheKey = user?.email ? `sentiguard_inbox_${mode}_${user.email}` : null;
+  const CACHE_MAX_AGE_MS = 30 * 60 * 1000; // 30 min — stale cache is ignored entirely
+
   const [allIds, setAllIds] = useState([]);
   const [totalIds, setTotalIds] = useState(0);
   const [idsLoading, setIdsLoading] = useState(true);
@@ -56,46 +66,108 @@ export default function Dashboard({ user, setUser, mode }) {
   // On mobile: show analysis panel when email selected
   const [mobilePanel, setMobilePanel] = useState('list'); // 'list' | 'analysis'
 
-  useEffect(() => { fetchAllIds(); loadHistory(); }, []);
+  useEffect(() => {
+    let hadCache = false;
+    if (cacheKey) {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const cached = JSON.parse(raw);
+          const fresh = cached.ts && (Date.now() - cached.ts) < CACHE_MAX_AGE_MS;
+          if (fresh && cached.allIds?.length) {
+            hadCache = true;
+            (cached.emails || []).forEach(e => emailCacheMapRef.current.set(e.id, e));
+            setAllIds(cached.allIds);
+            setTotalIds(cached.totalIds || cached.allIds.length);
+            const sc = Math.min(cached.showCount || 50, cached.allIds.length);
+            setShowCount(sc);
+            if (isImap) {
+              setEmails(cached.allIds.slice(0, sc).map(id => emailCacheMapRef.current.get(id)).filter(Boolean));
+            }
+            setIdsLoading(false);
+            // Inbox renders instantly from cache above. We still kick off a
+            // silent background refresh below so data doesn't go stale —
+            // it just doesn't show a loading spinner or clear the screen
+            // while doing so.
+          }
+        }
+      } catch (_) { /* corrupt cache, ignore and fetch fresh */ }
+    }
+    fetchAllIds('', { silent: hadCache });
+    loadHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Close sidebar when switching to mobile
   useEffect(() => { if (isMobile) setSidebarOpen(false); }, [isMobile]);
 
-  const fetchAllIds = async (gmailQ = '') => {
-    setIdsLoading(true);
-    setEmails([]); setAllIds([]); setShowCount(50);
+  const persistCache = useCallback((idsOverride, totalOverride, showCountOverride) => {
+    if (!cacheKey) return;
+    try {
+      const payload = {
+        ts: Date.now(),
+        allIds: idsOverride !== undefined ? idsOverride : allIds,
+        totalIds: totalOverride !== undefined ? totalOverride : totalIds,
+        showCount: showCountOverride !== undefined ? showCountOverride : showCount,
+        // Cap stored emails to keep localStorage size reasonable
+        emails: Array.from(emailCacheMapRef.current.values()).slice(0, 1000),
+      };
+      localStorage.setItem(cacheKey, JSON.stringify(payload));
+    } catch (_) { /* storage full or unavailable — non-fatal, just skip caching */ }
+  }, [cacheKey, allIds, totalIds, showCount]);
+
+  const fetchAllIds = async (gmailQ = '', { silent = false } = {}) => {
+    if (!silent) { setIdsLoading(true); setEmails([]); setAllIds([]); setShowCount(50); }
     try {
       if (isImap) {
         const r = await axios.get(`${API}/imap/emails?limit=500`);
         const fetched = r.data.emails || [];
-        setAllIds(fetched.map(e => e.id));
-        setTotalIds(r.data.total || fetched.length);
+        fetched.forEach(e => emailCacheMapRef.current.set(e.id, e));
+        const ids = fetched.map(e => e.id);
+        const total = r.data.total || fetched.length;
+        const sc = silent ? Math.min(Math.max(showCount, 50), ids.length) : Math.min(50, ids.length);
+        setAllIds(ids);
+        setTotalIds(total);
         setEmails(fetched);
-        setShowCount(Math.min(50, fetched.length));
+        setShowCount(sc);
+        persistCache(ids, total, sc);
       } else {
         const endpoint = gmailQ
           ? `${API}/emails/search?q=${encodeURIComponent(gmailQ)}`
           : `${API}/emails/ids`;
         const r = await axios.get(endpoint);
         const ids = r.data.ids || [];
+        const sc = silent ? Math.min(Math.max(showCount, 50), ids.length || showCount) : Math.min(50, ids.length);
         setAllIds(ids);
         setTotalIds(ids.length);
-        setShowCount(Math.min(50, ids.length));
+        setShowCount(sc);
+        persistCache(ids, ids.length, sc);
       }
     } catch (e) { console.error(e); }
-    finally { setIdsLoading(false); }
+    finally { if (!silent) setIdsLoading(false); }
   };
 
   const fetchEmailDetails = useCallback(async (ids, count) => {
     if (isImap) return;
     const slice = ids.slice(0, count);
     if (!slice.length) { setEmails([]); return; }
-    setEmailsLoading(true);
-    try {
-      const r = await axios.post(`${API}/emails/details`, { ids: slice });
-      setEmails(r.data.emails || []);
-    } catch (e) { console.error(e); }
-    finally { setEmailsLoading(false); }
-  }, [isImap]);
+
+    // Only fetch ids we don't already have cached — this is what makes
+    // "load more" / the slider fast on the 2nd+ time: increasing showCount
+    // from 50 to 100 only fetches the new 50, not all 100 again.
+    const missing = slice.filter(id => !emailCacheMapRef.current.has(id));
+    if (missing.length) {
+      setEmailsLoading(true);
+      try {
+        const r = await axios.post(`${API}/emails/details`, { ids: missing });
+        (r.data.emails || []).forEach(e => emailCacheMapRef.current.set(e.id, e));
+      } catch (e) { console.error(e); }
+      finally { setEmailsLoading(false); }
+    }
+
+    const ordered = slice.map(id => emailCacheMapRef.current.get(id)).filter(Boolean);
+    setEmails(ordered);
+    persistCache(undefined, undefined, count);
+  }, [isImap, persistCache]);
 
   useEffect(() => {
     if (idsLoading || !allIds.length || isImap) return;

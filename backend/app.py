@@ -536,7 +536,9 @@ def get_email_details():
                     return None
 
             emails = []
-            with ThreadPoolExecutor(max_workers=10) as executor:
+            # 20 workers instead of 10 — these are independent network calls
+            # (one per email), so more concurrency directly speeds up inbox load.
+            with ThreadPoolExecutor(max_workers=20) as executor:
                 futures = {executor.submit(fetch_one, mid): mid for mid in ids}
                 for future in as_completed(futures):
                     result = future.result()
@@ -558,7 +560,9 @@ def get_email_details():
         if not ids: return jsonify({"emails": []})
 
         emails = []
-        with ThreadPoolExecutor(max_workers=10) as executor:
+        # 20 workers instead of 10 — these are independent network calls
+        # (one per email), so more concurrency directly speeds up inbox load.
+        with ThreadPoolExecutor(max_workers=20) as executor:
             futures = {executor.submit(fetch_single_gmail_metadata, creds, mid): mid
                        for mid in ids}
             for future in as_completed(futures):

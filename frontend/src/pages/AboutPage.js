@@ -110,7 +110,7 @@ export default function AboutPage() {
               },
               {
                 icon: <Globe size={13} color="#818cf8" />, title: 'Objective 2 — Web Interface',
-                desc: 'Gmail OAuth, IMAP (any provider) and Guest modes. Mobile-responsive with customisable security dashboard.'
+                desc: 'Gmail OAuth, Microsoft OAuth (Outlook/Hotmail/Live), IMAP (any provider) and Guest modes. Mobile-responsive with customisable security dashboard.'
               },
               {
                 icon: <Link size={13} color="var(--green)" />, title: 'Objective 3 — Threat Intelligence',
@@ -119,6 +119,10 @@ export default function AboutPage() {
               {
                 icon: <Zap size={13} color="var(--yellow)" />, title: 'Objective 4 — Explanation',
                 desc: 'Plain-English verdicts, red flags, safe indicators and step-by-step mitigation advice per email.'
+              },
+              {
+                icon: <CheckCircle size={13} color="var(--green)" />, title: 'Objective 5 — Reliability & Security',
+                desc: 'AES-128-CBC credential encryption, automated weekly model retraining with a hard bias/accuracy safety gate before any deploy.'
               },
             ].map((obj, i, a) => (
               <div key={i} style={{
@@ -139,10 +143,10 @@ export default function AboutPage() {
             <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14, color: 'var(--accent-light)' }}>Technology Stack</h2>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               {[
-                { cat: 'Frontend', items: ['React.js 18', 'Recharts', 'Axios', 'Lucide Icons'] },
-                { cat: 'Backend', items: ['Python Flask', 'Flask-CORS', 'Google API', 'imaplib'] },
+                { cat: 'Frontend', items: ['React.js 18', 'Recharts', 'Axios', 'Vercel'] },
+                { cat: 'Backend', items: ['Python Flask', 'Render', 'Supabase (Postgres)', 'AES-128-CBC'] },
                 { cat: 'ML / NLP', items: ['TF-IDF + LR', 'Complement NB', 'LinearSVC', 'Random Forest'] },
-                { cat: 'APIs', items: ['Gmail OAuth 2.0', 'VirusTotal v3', 'IMAP SSL', 'Google OAuth'] },
+                { cat: 'APIs', items: ['Gmail OAuth 2.0', 'Microsoft Graph API', 'VirusTotal v3', 'IMAP SSL'] },
               ].map((t, i) => (
                 <div key={i} style={{ background: 'var(--bg-elevated)', borderRadius: 8, padding: '10px 12px', border: '1px solid var(--bg-border)' }}>
                   <div className="section-label" style={{ marginBottom: 7 }}>{t.cat}</div>
@@ -181,17 +185,16 @@ export default function AboutPage() {
                   title: 'Email Scam Classifier',
                   rows: [
                     ['Algorithm', 'Ensemble: LR (50%) + CNB (25%) + LinearSVC (25%)'],
-                    ['Training set', '24,555 samples (Kaggle + 6-corpus + Custom MY)'],
+                    ['Training set', '~13,800 samples — real phishing/scam corpora + capped supplementary sources + synthetic English & Malay'],
                     ['Vocabulary', '30,000 TF-IDF features, trigrams (1–3)'],
-                    ['Test accuracy', '98.15% on 3,684-sample holdout'],
-                    ['Best single', '98.59% — Calibrated LinearSVC alone'],
-                    ['CV Accuracy', '97.71% ± 0.29% (5-fold)'],
-                    ['CV F1', '0.9772 ± 0.0029'],
-                    ['Confusion', 'TN=1,821  FP=25  |  FN=43  TP=1,795'],
+                    ['Test accuracy', '98.93% on held-out split'],
+                    ['CV Accuracy', '~98.3% (5-fold)'],
+                    ['Bias audit', 'Diagnosed & fixed: v1 trained "legit" almost entirely on 2001 Enron corporate jargon — see ml/README.md'],
+                    ['Languages', 'English + Bahasa Malaysia'],
                     ['Thresholds', 'HIGH ≥70 · MEDIUM ≥60 · LOW <60'],
-                    ['Separation', 'Legit avg 0.24 · Scam avg 0.87 · Gap 0.63'],
+                    ['Safety gate', 'Automated weekly retrain blocked from deploying unless it passes a bias smoke-test + accuracy floor'],
                   ],
-                  badge: '98.15% ensemble accuracy',
+                  badge: '98.93% ensemble accuracy',
                 },
                 {
                   icon: <Link size={14} color="#818cf8" />,
@@ -233,9 +236,9 @@ export default function AboutPage() {
             <div>
               <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
                 {[
-                  { val: '100,181', label: 'Total training emails', color: 'var(--accent-light)' },
+                  { val: '13,800', label: 'Total training emails', color: 'var(--accent-light)' },
                   { val: '651,191', label: 'URL samples available', color: '#818cf8' },
-                  { val: '8', label: 'Distinct email corpora', color: 'var(--green)' },
+                  { val: '2', label: 'Languages (English + Malay)', color: 'var(--green)' },
                 ].map((s, i) => (
                   <div key={i} style={{ flex: 1, minWidth: 100, background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 10, padding: '10px 14px', textAlign: 'center' }}>
                     <div style={{ fontSize: 20, fontWeight: 800, color: s.color, lineHeight: 1 }}>{s.val}</div>
@@ -246,18 +249,25 @@ export default function AboutPage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {[
                   {
-                    name: 'Phishing Email Detection (Kaggle)', badge: 'Email Model',
+                    name: 'Nazario + Nigerian Fraud Corpora (Kaggle)', badge: 'Email Model — Primary',
                     bc: 'var(--accent-light)', bb: 'var(--accent-glow)', bbd: 'var(--accent-border)',
                     hb: 'var(--accent-glow)', hbd: 'var(--accent-border)', nc: 'var(--accent-light)',
-                    items: [['Source', 'subhajournal'], ['Rows', '18,650'], ['Safe', '11,322 (60.7%)'], ['Phishing', '7,328 (39.3%)'], ['Used', '4k safe + 4k phishing']],
-                    desc: 'Real emails from Enron, Ling Spam, CEAS 2008, Nazario, Nigerian Fraud and SpamAssassin.',
+                    items: [['Source', 'naserabdullahalam (six-corpus)'], ['Nazario', '1,564 real phishing'], ['Nigerian Fraud', '3,331 real 419 scam'], ['Quality', 'Genuine, unmixed scam/phishing — not generic spam']],
+                    desc: 'Used as the primary positive (scam/phishing) class — these are real, individually-verified phishing/fraud corpora, unlike the generic commercial spam that dominated v1\'s training data.',
                   },
                   {
-                    name: '6-Corpus Phishing Dataset (Kaggle)', badge: 'Email Model',
+                    name: 'Enron + CEAS_08 (Kaggle)', badge: 'Email Model — Capped, supplementary',
                     bc: '#a5b4fc', bb: 'rgba(129,140,248,0.12)', bbd: 'rgba(129,140,248,0.3)',
                     hb: 'rgba(129,140,248,0.07)', hbd: 'rgba(129,140,248,0.2)', nc: '#a5b4fc',
-                    items: [['Source', 'naserabdullahalam'], ['Rows', '82,486'], ['Safe', '39,595 (48%)'], ['Phishing', '42,891 (52%)'], ['Used', '8k + 8k']],
-                    desc: 'CEAS 2008 (39k) · Enron (29k) · SpamAssassin (5.8k) · Nigerian Fraud (3.3k) · Ling Spam (2.9k) · Nazario (1.6k)',
+                    items: [['Enron used as', 'legit-tone only (its "phish" label is injected spam, excluded)'], ['Cap', '3,000 rows each, capped'], ['Why capped', 'v1 trained "legit" almost entirely on this 2001 corporate jargon — now a minority supplementary signal, not the backbone']],
+                    desc: 'Bias root cause from v1: see ml/README.md for the full diagnosis and before/after test results.',
+                  },
+                  {
+                    name: 'Synthetic Full-Structure Emails (English + Malay)', badge: 'Email Model — Modern coverage',
+                    bc: 'var(--yellow)', bb: 'rgba(251,191,36,0.1)', bbd: 'rgba(251,191,36,0.3)',
+                    hb: 'rgba(251,191,36,0.06)', hbd: 'rgba(251,191,36,0.2)', nc: '#fde68a',
+                    items: [['English legit', '575 templates'], ['English scam', '425 templates'], ['Malay legit', '275 templates'], ['Malay scam', '350 templates'], ['Generation', 'Slot-filled for genuine variety, not fixed repeated phrases']],
+                    desc: 'Shopee/Grab/Lazada orders · Maybank/CIMB statements · Unifi bills · LHDN/KWSP/JPJ notices and scams — covers modern marketing-style legit email and politely-worded phishing the older datasets missed entirely.',
                   },
                   {
                     name: 'Malicious URLs Dataset (Kaggle)', badge: 'URL Model',
@@ -265,13 +275,6 @@ export default function AboutPage() {
                     hb: 'rgba(74,222,128,0.06)', hbd: 'rgba(74,222,128,0.2)', nc: '#86efac',
                     items: [['Source', 'sid321axn'], ['Total', '651,191 URLs'], ['Benign', '428,103'], ['Phishing', '94,111'], ['Malware', '32,520'], ['Used', '15,000 balanced']],
                     desc: 'Defacement and malware URLs treated as malicious alongside phishing, exposing the model to wider threat patterns.',
-                  },
-                  {
-                    name: 'Malaysian Custom Dataset (FYP)', badge: 'Email Model',
-                    bc: 'var(--yellow)', bb: 'rgba(251,191,36,0.1)', bbd: 'rgba(251,191,36,0.3)',
-                    hb: 'rgba(251,191,36,0.06)', hbd: 'rgba(251,191,36,0.2)', nc: '#fde68a',
-                    items: [['Source', 'Hand-crafted'], ['Legit', '110 samples'], ['Scam', '120 samples'], ['Weight', 'Repeated 5×'], ['Effective', '1,150 rows']],
-                    desc: 'Shopee/Grab/Lazada orders · Maybank/CIMB statements · Celcom/Unifi bills · APU results · LHDN refund fraud · KWSP scams · JPJ saman · Pos Malaysia parcel scams',
                   },
                 ].map((d, i) => (
                   <div key={i} style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 12, overflow: 'hidden' }}>
@@ -377,10 +380,10 @@ export default function AboutPage() {
           </h2>
           <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
             SentiGuard contributes to SDG 9 by creating resilient and secure digital infrastructure.
-            By leveraging an ensemble of three ML algorithms trained on over 100,000 real emails from
-            eight public corpora and 651,000 real URLs, the system promotes innovation in cybersecurity
-            and helps build trustworthy digital ecosystems supporting sustainable economic growth in
-            Malaysia and beyond.
+            By leveraging an ensemble of three ML algorithms trained on real phishing/fraud corpora,
+            carefully audited for bias, plus bilingual (English and Bahasa Malaysia) synthetic coverage
+            and 651,000 real URLs, the system promotes innovation in cybersecurity and helps build
+            trustworthy digital ecosystems supporting sustainable economic growth in Malaysia and beyond.
           </p>
         </div>
 
