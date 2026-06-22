@@ -185,6 +185,25 @@ LEGIT_TEMPLATES = [
         f"You're all set — log in anytime from the app or website to get started.\n\nThanks for joining,\n"
         f"The Team"
     ),
+    lambda: (
+        f"Create your {random.choice(['Crypto.com','Wise','Stripe','Notion','Figma'])} Account",
+        f"Hi, please verify your email to finish creating your "
+        f"{random.choice(['Crypto.com','Wise','Stripe','Notion','Figma'])} account. Click the button below.\n\n"
+        f"This link is only valid for the next 24 hours. If you didn't request this, you can ignore this email.\n\n"
+        f"Welcome,\nThe Team"
+    ),
+    lambda: (
+        f"Confirm your email address",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nTo finish setting up your account, please confirm your email "
+        f"address using the button below. This is a one-time step — once confirmed, you're ready to go.\n\n"
+        f"Didn't sign up for this? No action needed, the account won't be activated without confirmation.\n\n"
+        f"Account Team"
+    ),
+    lambda: (
+        f"One more step to activate your account",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nThanks for registering! Click the button below to verify your "
+        f"email and activate your account. It only takes a second.\n\nSee you inside,\nThe Team"
+    ),
 ]
 
 # ── SCAM / PHISHING TEMPLATES (urgency, credential harvesting, fake fees) ──

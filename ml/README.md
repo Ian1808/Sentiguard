@@ -88,6 +88,17 @@ The Kaggle source datasets (Nazario, Nigerian Fraud, etc.) are static historical
 
 TF-IDF + classical ML *is* NLP — just bag-of-words rather than semantic embeddings. A transformer-based model (e.g. DistilBERT, sentence-transformers) would likely generalize better to paraphrased/novel scam wording, since it understands meaning rather than just word overlap. But it comes with real costs for this deployment: ~250MB+ model size vs. ~5MB here, and noticeably slower inference — risky on a free-tier Render instance that already cold-starts after inactivity. Worth revisiting once the product has traction and can justify a paid tier with more RAM/CPU headroom; not the highest-value next step right now given the data fix already closed most of the gap.
 
+## Critical bug fix: training/inference preprocessing mismatch
+
+While building dynamic "What To Do" advice, testing surfaced a serious pre-existing bug: **`backend/ml_predictor.py`'s `preprocess_text()` (used at inference time, in the live app) did not match `ml/training/train_email_model.py`'s `preprocess()` (used to build the TF-IDF vectorizer's vocabulary)**:
+
+- Training used placeholder tokens `urltoken`/`emailtoken`/`numtoken`; inference used `url`/`num` and never replaced emails at all
+- Training stripped both English AND Malay stopwords; inference only stripped a small English-only list
+
+Net effect: every analysis the deployed app ran was silently losing signal — URLs and numbers contributed nothing (since the vectorizer's vocabulary has no entry for the literal tokens inference was producing), and Malay filler words diluted the real content words' weight. This explains scores that looked validated during training but came out noticeably weaker in production (e.g. a Malay lottery scam scoring LOW/55 instead of the MEDIUM/68+ it should score).
+
+**Fixed** by making `ml_predictor.py`'s preprocessing byte-for-byte identical to the training script. If you ever touch either file again, keep them in sync — there's a comment in both files pointing at this requirement now.
+
 ## Malay-language support (added)
 
 The model previously had **zero** Bahasa Malaysia training data — its TF-IDF vocabulary didn't recognize Malay words at all, so a scam written in Malay only got flagged if it happened to share English words, digits, or URL patterns with the English training data.

@@ -85,23 +85,45 @@ print("[ML] Models loaded successfully.")
 
 # ── Stopwords ─────────────────────────────────────────────────
 STOP_WORDS = {
-    "i","me","my","we","our","you","your","he","him","his","she","her",
-    "it","its","they","them","their","what","which","who","this","that",
-    "these","those","am","is","are","was","were","be","been","being",
-    "have","has","had","do","does","did","a","an","the","and","but",
-    "if","or","as","of","at","by","for","with","about","into","through",
-    "during","before","after","to","from","up","in","out","on","off",
-    "then","here","there","when","where","all","both","each","more",
-    "most","other","some","no","not","only","so","than","too","very",
-    "can","will","just","now","s","t","don","ll","re","ve","d","m",
+    'i','me','my','myself','we','our','ours','ourselves','you','your','yours',
+    'yourself','he','him','his','himself','she','her','hers','herself','it','its',
+    'itself','they','them','their','theirs','themselves','what','which','who','whom',
+    'this','that','these','those','am','is','are','was','were','be','been','being',
+    'have','has','had','having','do','does','did','doing','a','an','the','and','but',
+    'if','or','because','as','until','while','of','at','by','for','with','about',
+    'against','between','into','through','during','before','after','above','below',
+    'to','from','up','down','in','out','on','off','over','under','again','further',
+    'then','once','here','there','when','where','why','how','all','both','each',
+    'few','more','most','other','some','such','no','nor','not','only','own','same',
+    'so','than','too','very','s','t','can','will','just','don','should','now','d',
+    'll','m','o','re','ve','y','ain','also','however','would','could','might',
+    'shall','may','must',
+    # Bahasa Malaysia stopwords — the model now has Malay training data, so
+    # this list MUST match train_email_model.py's preprocessing exactly, or
+    # the TF-IDF vectorizer's vocabulary won't line up with what's actually
+    # fed in at inference time (this was a real bug: Malay scam emails were
+    # scoring far lower in production than during training validation).
+    'yang','dan','di','ke','dari','untuk','pada','dengan','ini','itu','adalah',
+    'akan','atau','juga','telah','tidak','kami','anda','saya','kita','mereka',
+    'dia','sila','boleh','ialah','bagi','oleh','dalam','sebagai','seperti','jika',
+    'kepada','tetapi','kerana','supaya','hanya','masih','lagi','sudah','belum',
+    'satu','dua','tiga','semua','setiap','suatu','para','antara','tanpa','melalui',
+    'serta','sama','lebih','sangat','amat','mana','bila','sini','sana','itulah',
+    'inilah','adakah','apakah','ada','bukan','tak','pun','lah','kah','nya','mu','ku',
 }
 
 
 # ── Text preprocessing ────────────────────────────────────────
+# CRITICAL: this must stay byte-for-byte consistent with the preprocess()
+# function in ml/training/train_email_model.py. The TF-IDF vectorizer's
+# vocabulary was built from that function's output — if this drifts from
+# it (different placeholder tokens, different stopword list), the model
+# silently loses signal on every prediction without throwing any error.
 def preprocess_text(text: str) -> str:
     text = str(text).lower()
-    text = re.sub(r"http\S+|www\S+", " url ", text)
-    text = re.sub(r"\d+", " num ", text)
+    text = re.sub(r"http\S+|www\S+", " urltoken ", text)
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", " emailtoken ", text)
+    text = re.sub(r"\d+", " numtoken ", text)
     text = re.sub(r"[^a-z\s]", " ", text)
     tokens = [w for w in text.split() if w not in STOP_WORDS and len(w) > 2]
     return " ".join(tokens)
@@ -240,6 +262,78 @@ def detect_safe_indicators(subject: str, sender: str, body: str) -> list:
     return safe
 
 
+def generate_mitigation(risk_level, category, red_flags, safe_indicators,
+                         sender, vt_malicious, vt_suspicious, url_probs) -> list:
+    """
+    Build "What To Do" advice tailored to what was ACTUALLY detected in this
+    specific email — not just a fixed 2-3 line list per risk tier. Pulls from
+    red_flags (which already encode WHY something looked risky), VirusTotal
+    results, and category, so a lottery scam gets different advice than a
+    credential-phishing attempt, even though both might score HIGH.
+    """
+    steps = []
+    flags_text = " ".join(red_flags).lower()
+
+    # ── VirusTotal-confirmed link risk — most concrete, most actionable ──
+    if vt_malicious > 0:
+        steps.append(
+            f"{vt_malicious} security vendor(s) on VirusTotal flagged a link in this email as "
+            f"malicious — do not click it, even if it looks like it goes somewhere familiar."
+        )
+    elif vt_suspicious > 0:
+        steps.append(
+            f"{vt_suspicious} security vendor(s) flagged a link in this email as suspicious — "
+            f"avoid clicking until you can verify it directly with the organisation."
+        )
+
+    # ── Red-flag-specific advice (only added if that flag actually fired) ──
+    if "credential phishing" in flags_text:
+        steps.append("Never enter your password, OTP, or login details through a link in an email — "
+                      "go to the service directly by typing its address yourself or using your saved bookmark.")
+    if "prize or lottery" in flags_text:
+        steps.append("Legitimate prizes or lucky draws never ask you to pay a fee or share bank details "
+                      "to \"release\" winnings — that request alone confirms this is a scam.")
+    if "financial fraud" in flags_text:
+        steps.append("Do not transfer money, share your bank account number, or share an OTP based on this email.")
+    if "impersonation or authority" in flags_text:
+        steps.append("Contact the organisation this email claims to be from using a phone number or website "
+                      "you already know — not any contact info given in this email itself.")
+    if "sensitive personal information" in flags_text:
+        steps.append("Do not reply with your IC number, card details, or passwords — no legitimate "
+                      "organisation asks for these over email.")
+    if "malaysian-specific scam pattern" in flags_text:
+        steps.append("This matches a known Malaysian scam pattern — you can report it to the National Scam "
+                      "Response Centre (call 997) or via the Semak Mule app to check the bank account involved.")
+    if "free email domain to impersonate" in flags_text:
+        steps.append(f"The sender address ({sender}) uses a free/public email domain while claiming to "
+                      f"represent an organisation — real companies send from their own domain, not gmail.com/yahoo.com etc.")
+    if "suspicious url domain" in flags_text:
+        steps.append("The link domain in this email uses a pattern commonly seen in phishing sites — "
+                      "avoid visiting it directly.")
+
+    # ── Category-specific closing action ──────────────────────────
+    if risk_level == "HIGH":
+        steps.append("Report this email as phishing through your email provider, then delete it.")
+    elif risk_level == "MEDIUM":
+        if category == "Spam":
+            steps.append("This looks like unsolicited marketing/spam rather than a targeted scam — "
+                         "safe to ignore or mark as spam, but avoid clicking promotional links from unknown senders.")
+        else:
+            steps.append("Treat this with caution — verify the sender through a separate, trusted channel "
+                         "before acting on anything it asks you to do.")
+    else:  # LOW / Legitimate
+        if safe_indicators:
+            steps.append("This email shows the patterns of a normal, legitimate message: "
+                         + "; ".join(s[0].lower() + s[1:] for s in safe_indicators) + ".")
+        else:
+            steps.append("No major threat patterns were detected in this email.")
+        steps.append("As a general habit, still avoid entering passwords or payment details through email links — "
+                     "go to the service directly when in doubt.")
+
+    # Always cap to a reasonable, readable length
+    return steps[:6] if steps else ["No specific concerns detected — standard email caution still applies."]
+
+
 # ── Main prediction function ──────────────────────────────────
 def predict_email(subject: str, sender: str, body: str, url_scan_results: list) -> dict:
     full_text  = f"{subject} {sender} {body}"
@@ -364,8 +458,13 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
         )
     explanation = " ".join(explanation_parts)
 
-    # MITIGATION_ADVICE loaded from ml/data/keywords.json
-    mitigation = MITIGATION_ADVICE.get(risk_level, MITIGATION_ADVICE.get("LOW", []))
+    # Dynamic, context-aware "What To Do" advice — built from what was
+    # actually detected in THIS email (red flags, VirusTotal results,
+    # category), not just a fixed list per risk tier.
+    mitigation = generate_mitigation(
+        risk_level, category, red_flags, safe_indicators,
+        sender, vt_malicious, vt_suspicious, url_probs,
+    )
 
     # ── Score breakdown for transparency ──────────────────────────
     email_contribution = round(scam_prob * 0.70 * 100, 1) if url_probs else round(scam_prob * 100, 1)
