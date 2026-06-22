@@ -58,14 +58,9 @@ export default function AboutPage() {
             margin: '0 auto 14px', boxShadow: '0 0 0 1px rgba(99,102,241,0.4)'
           }}>
             <svg width="42" height="42" viewBox="0 0 44 44" fill="none">
-              <circle cx="22" cy="22" r="20" stroke="#6366f1" strokeWidth="0.8" strokeDasharray="3 5" opacity="0.5" />
-              <circle cx="22" cy="22" r="15" stroke="#6366f1" strokeWidth="0.5" strokeDasharray="1 5" opacity="0.3" />
-              <path d="M10 22 Q22 12 34 22 Q22 32 10 22Z" fill="none" stroke="#a5b4fc" strokeWidth="1.5" />
-              <circle cx="22" cy="22" r="6" fill="#4f46e5" stroke="#818cf8" strokeWidth="1" />
-              <circle cx="22" cy="22" r="2.5" fill="#1e1b4b" />
-              <circle cx="24" cy="20" r="1.2" fill="#e0e7ff" opacity="0.85" />
-              <circle cx="29" cy="15" r="1.5" fill="#34d399" opacity="0.9" />
-              <circle cx="14" cy="28" r="1" fill="#34d399" opacity="0.6" />
+              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#4f46e5" opacity="0.18" />
+              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#818cf8" strokeWidth="1.6" />
+              <path d="M14.5 21.5 L20 27 L30.5 14.5" stroke="#34d399" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             </svg>
           </div>
           <h1 style={{
@@ -80,20 +75,20 @@ export default function AboutPage() {
             fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7,
             maxWidth: 520, margin: '0 auto 14px'
           }}>
-            An AI-Powered Web System for Real-Time Scam Message and Phishing Link Detection
+            AI-powered scam and phishing detection for your inbox — built for Malaysia, useful everywhere.
           </p>
           <span className="badge badge-accent" style={{ fontSize: 11, padding: '4px 14px' }}>
-            FYP · B.Sc. (Hons) CS (Cyber Security) · APU
+            Trained on real phishing data, English + Bahasa Malaysia
           </span>
         </div>
 
         {/* Info chips */}
         <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))', gap:10, marginBottom:20 }}>
           {[
-            { label: 'Student', value: 'Wong Yee Hang (TP067111)' },
-            { label: 'Programme', value: 'CS (Cyber Security) — APU3F2509CS(CYB)' },
-            { label: 'System', value: 'SentiGuard v2.0' },
-            { label: 'SDG', value: 'SDG 9 — Innovation & Infrastructure' },
+            { label: 'Version', value: 'SentiGuard v2.0' },
+            { label: 'Model accuracy', value: '98.93% on held-out test data' },
+            { label: 'Languages', value: 'English & Bahasa Malaysia' },
+            { label: 'Threat intelligence', value: 'VirusTotal (90+ scanners)' },
           ].map((item, i) => (
             <div key={i} className="card" style={{ padding: '11px 14px' }}>
               <div className="section-label" style={{ marginBottom: 4 }}>{item.label}</div>
@@ -106,26 +101,26 @@ export default function AboutPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(290px,1fr))', gap: 14, marginBottom: 20 }}>
           {/* Objectives */}
           <div className="card">
-            <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14, color: 'var(--accent-light)' }}>System Objectives</h2>
+            <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14, color: 'var(--accent-light)' }}>What SentiGuard Does</h2>
             {[
               {
-                icon: <Brain size={13} color="var(--accent)" />, title: 'Objective 1 — ML Training',
+                icon: <Brain size={13} color="var(--accent)" />, title: 'Scam & Phishing Detection',
                 desc: 'Ensemble (LR+CNB+SVC) for emails; Random Forest for URLs across 3 datasets with 100k+ emails and 651k URLs.'
               },
               {
-                icon: <Globe size={13} color="#818cf8" />, title: 'Objective 2 — Web Interface',
+                icon: <Globe size={13} color="#818cf8" />, title: 'Multi-Provider Inbox Scanning',
                 desc: 'Gmail OAuth, Microsoft OAuth (Outlook/Hotmail/Live), IMAP (any provider) and Guest modes. Mobile-responsive with customisable security dashboard.'
               },
               {
-                icon: <Link size={13} color="var(--green)" />, title: 'Objective 3 — Threat Intelligence',
+                icon: <Link size={13} color="var(--green)" />, title: 'Real-Time Threat Intelligence',
                 desc: 'VirusTotal API (90+ scanners) cross-checks URLs extracted from emails. Results session-cached.'
               },
               {
-                icon: <Zap size={13} color="var(--yellow)" />, title: 'Objective 4 — Explanation',
+                icon: <Zap size={13} color="var(--yellow)" />, title: 'Plain-Language Explanations',
                 desc: 'Plain-English verdicts, red flags, safe indicators and step-by-step mitigation advice per email.'
               },
               {
-                icon: <CheckCircle size={13} color="var(--green)" />, title: 'Objective 5 — Reliability & Security',
+                icon: <CheckCircle size={13} color="var(--green)" />, title: 'Reliability & Security',
                 desc: 'AES-128-CBC credential encryption, automated weekly model retraining with a hard bias/accuracy safety gate before any deploy.'
               },
             ].map((obj, i, a) => (
@@ -377,17 +372,18 @@ export default function AboutPage() {
           )}
         </div>
 
-        {/* SDG */}
+        {/* Mission */}
         <div className="card" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-glow)' }}>
           <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 8, color: 'var(--accent-light)' }}>
-            SDG 9 — Industry, Innovation & Infrastructure
+            Our Mission
           </h2>
           <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7, margin: 0 }}>
-            SentiGuard contributes to SDG 9 by creating resilient and secure digital infrastructure.
-            By leveraging an ensemble of three ML algorithms trained on real phishing/fraud corpora,
-            carefully audited for bias, plus bilingual (English and Bahasa Malaysia) synthetic coverage
-            and 651,000 real URLs, the system promotes innovation in cybersecurity and helps build
-            trustworthy digital ecosystems supporting sustainable economic growth in Malaysia and beyond.
+            Scams and phishing attacks are getting harder to spot, and the people most at risk are often the
+            least equipped to recognise the warning signs. SentiGuard exists to close that gap — combining an
+            ensemble of machine learning models, real-time threat intelligence, and plain-language explanations
+            so that anyone, regardless of technical background, can understand exactly why an email looks
+            dangerous and what to do about it. Built with bilingual coverage for English and Bahasa Malaysia,
+            and continuously improved through an automated, safety-gated retraining pipeline.
           </p>
         </div>
 

@@ -9,6 +9,7 @@ import EmailList from '../components/EmailList';
 import AnalysisPanel from '../components/AnalysisPanel';
 import DashboardStats from '../components/DashboardStats';
 import ExportModal from '../components/ExportModal';
+import ConfirmDialog from '../components/ConfirmDialog';
 import AboutPage from './AboutPage';
 import SettingsPage, { DEFAULT_SETTINGS } from './SettingsPage';
 import { exportPDF } from '../utils/exportPDF';
@@ -95,7 +96,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
 
-  const [view, setView] = useState('inbox');
+  const [view, setView] = useState('stats');
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [newIds, setNewIds] = useState(new Set());
@@ -117,6 +118,14 @@ export default function Dashboard({ user, setUser, mode }) {
   const [mobilePanel, setMobilePanel] = useState('list'); // 'list' | 'analysis'
 
   useEffect(() => {
+    // Wait until `mode` is actually known. On IMAP/guest logins, App.js sets
+    // `user` first (triggering navigation here) and fetches `mode` slightly
+    // later in a separate async call — so on the very first render after an
+    // IMAP login, `mode` can still be null. Running the initial fetch with
+    // the wrong/unknown mode (and never retrying, since this effect used to
+    // have empty [] deps) was why IMAP inboxes needed a manual Refresh to
+    // ever load anything.
+    if (!mode) return;
     let hadCache = false;
     if (cacheKey) {
       try {
@@ -145,7 +154,7 @@ export default function Dashboard({ user, setUser, mode }) {
     }
     fetchAllIds('', { silent: hadCache });
     loadHistory();
-  }, []);
+  }, [mode]);
   // Close sidebar when switching to mobile
   useEffect(() => { if (isMobile) setSidebarOpen(false); }, [isMobile]);
 
@@ -399,8 +408,9 @@ export default function Dashboard({ user, setUser, mode }) {
     return next;
   });
 
+  const [confirmDialog, setConfirmDialog] = useState(null); // 'logout' | 'clearHistory' | null
+
   const handleClearHistory = async () => {
-    if (!window.confirm('Clear all scan history? This cannot be undone.')) return;
     await axios.delete(`${API}/history/clear`);
     setScanHistory([]); setRiskBadges({}); setTotalScans(0);
   };
@@ -471,12 +481,9 @@ export default function Dashboard({ user, setUser, mode }) {
         <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--bg-border)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <div style={{ width: 30, height: 30, background: '#1e1b4b', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 0 1px rgba(99,102,241,0.4)' }}>
             <svg width="18" height="18" viewBox="0 0 44 44" fill="none">
-              <circle cx="22" cy="22" r="20" stroke="#6366f1" strokeWidth="0.8" strokeDasharray="3 5" opacity="0.5" />
-              <path d="M10 22 Q22 12 34 22 Q22 32 10 22Z" fill="none" stroke="#a5b4fc" strokeWidth="1.5" />
-              <circle cx="22" cy="22" r="6" fill="#4f46e5" stroke="#818cf8" strokeWidth="1" />
-              <circle cx="22" cy="22" r="2.5" fill="#1e1b4b" />
-              <circle cx="24" cy="20" r="1.2" fill="#e0e7ff" opacity="0.85" />
-              <circle cx="29" cy="15" r="1.5" fill="#34d399" opacity="0.9" />
+              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#4f46e5" opacity="0.18" />
+              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#818cf8" strokeWidth="1.6" />
+              <path d="M14.5 21.5 L20 27 L30.5 14.5" stroke="#34d399" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             </svg>
           </div>
           <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text-primary)', flex: 1 }}>SentiGuard</span>
@@ -611,7 +618,7 @@ export default function Dashboard({ user, setUser, mode }) {
             { id: 'inbox', label: 'Inbox Scanner', icon: <Mail size={14} /> },
             { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={14} /> },
             { id: 'settings', label: 'Settings', icon: <Settings size={14} /> },
-            { id: 'about', label: 'SentiGuard v2.0', icon: <Info size={14} /> },
+            { id: 'about', label: 'About', icon: <Info size={14} /> },
           ].map(item => (
             <button key={item.id} onClick={() => { setView(item.id); if (isMobile) setSidebarOpen(false); }}
               style={{
@@ -635,11 +642,7 @@ export default function Dashboard({ user, setUser, mode }) {
             style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--accent-light)', opacity: scanHistory.length ? 1 : 0.4 }}>
             <Download size={12} /> Export Report
           </button>
-          <button className="btn btn-secondary" onClick={handleClearHistory} disabled={!scanHistory.length}
-            style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--red)', opacity: scanHistory.length ? 1 : 0.4 }}>
-            <Trash2 size={12} /> Clear History
-          </button>
-          <button className="btn btn-secondary" onClick={handleLogout}
+          <button className="btn btn-secondary" onClick={() => setConfirmDialog('logout')}
             style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--red)' }}>
             <LogOut size={12} /> Sign Out
           </button>
@@ -664,40 +667,38 @@ export default function Dashboard({ user, setUser, mode }) {
           )}
 
           <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : view === 'settings' ? '⚙️ Settings' : 'ℹ️ SentiGuard v2.0'}
+            {view === 'inbox' ? (isMobile && mobilePanel === 'analysis' ? (selected?.subject || 'Analysis') : '📬 Inbox') : view === 'stats' ? '📊 Dashboard' : view === 'settings' ? '⚙️ Settings' : 'ℹ️ About'}
           </span>
 
           {totalScans > 0 && view === 'inbox' && !isMobile && (
             <span className="badge badge-accent">{totalScans} scanned</span>
           )}
-
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
-            {view === 'inbox' && (
-              <>
-                {!bulkScanning && (
-                  <button onClick={() => { setSelectMode(m => !m); setSelectedIds(new Set()); }}
-                    className="btn btn-secondary"
-                    style={{ fontSize: 11, padding: '5px 10px', color: selectMode ? 'var(--accent-light)' : 'var(--text-secondary)', borderColor: selectMode ? 'var(--accent-border)' : undefined }}>
-                    {selectMode ? 'Cancel' : (!isMobile ? 'Select' : <CheckCircle size={11} />)}
-                  </button>
-                )}
-                {bulkScanning ? (
-                  <button onClick={() => bulkCancelRef.current = true} className="btn btn-secondary"
-                    style={{ fontSize: 11, padding: '5px 10px', color: 'var(--red)' }}>
-                    ✕ {!isMobile && `Stop (${bulkProgress.done}/${bulkProgress.total})`}
-                  </button>
-                ) : (
-                  <button onClick={handleBulkScan} disabled={idsLoading || unscannedCount === 0} className="btn btn-secondary"
-                    style={{ fontSize: 11, padding: '5px 10px', color: 'var(--yellow)', opacity: unscannedCount ? 1 : 0.4 }}>
-                    <Zap size={11} />{!isMobile && ` Scan ${selectMode && selectedIds.size ? 'Selected ' : ''}(${unscannedCount})`}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
         </header>
 
         {/* Filter bar */}
+        {view === 'inbox' && (!isMobile || mobilePanel === 'list') && !idsLoading && (
+          <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {!bulkScanning && (
+              <button onClick={() => { setSelectMode(m => !m); setSelectedIds(new Set()); }}
+                className="btn btn-secondary"
+                style={{ fontSize: 13, padding: '10px 18px', color: selectMode ? 'var(--accent-light)' : 'var(--text-secondary)', borderColor: selectMode ? 'var(--accent-border)' : undefined, fontWeight: 600 }}>
+                {selectMode ? <><X size={15} /> Cancel</> : <><CheckCircle size={15} /> Select</>}
+              </button>
+            )}
+            {bulkScanning ? (
+              <button onClick={() => bulkCancelRef.current = true} className="btn btn-secondary"
+                style={{ fontSize: 13, padding: '10px 18px', color: 'var(--red)', fontWeight: 600 }}>
+                ✕ Stop ({bulkProgress.done}/{bulkProgress.total})
+              </button>
+            ) : (
+              <button onClick={handleBulkScan} disabled={idsLoading || unscannedCount === 0} className="btn btn-secondary"
+                style={{ fontSize: 13, padding: '10px 18px', color: 'var(--yellow)', opacity: unscannedCount ? 1 : 0.4, fontWeight: 600 }}>
+                <Zap size={15} /> Scan {selectMode && selectedIds.size ? 'Selected ' : ''}({unscannedCount})
+              </button>
+            )}
+          </div>
+        )}
+
         {view === 'inbox' && (!isMobile || mobilePanel === 'list') && (
           <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--bg-border)', background: 'var(--bg-base)', display: 'flex', alignItems: 'center', gap: 8 }}>
             <Search size={11} color="var(--text-muted)" />
@@ -746,9 +747,11 @@ export default function Dashboard({ user, setUser, mode }) {
         {/* Content */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', minWidth: 0 }}>
           {view === 'about' ? <AboutPage /> : view === 'settings' ? (
-            <SettingsPage settings={settings} onChange={updateSettings} user={user} mode={mode} onClearCache={clearInboxCache} />
+            <SettingsPage settings={settings} onChange={updateSettings} user={user} mode={mode}
+              onClearCache={clearInboxCache} onClearHistory={() => setConfirmDialog('clearHistory')}
+              historyCount={scanHistory.length} />
           ) : view === 'stats' ? (
-            <DashboardStats scanHistory={scanHistory} onClear={handleClearHistory} onDeleteItems={handleDeleteItems} />
+            <DashboardStats scanHistory={scanHistory} onDeleteItems={handleDeleteItems} />
           ) : (
             <>
               {/* Email list — hidden on mobile when viewing analysis */}
@@ -785,7 +788,7 @@ export default function Dashboard({ user, setUser, mode }) {
               { id: 'inbox', label: 'Inbox', icon: <Mail size={18} /> },
               { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={18} /> },
               { id: 'settings', label: 'Settings', icon: <Settings size={18} /> },
-              { id: 'about', label: 'SentiGuard v2.0', icon: <Info size={18} /> },
+              { id: 'about', label: 'About', icon: <Info size={18} /> },
             ].map(item => (
               <button key={item.id} onClick={() => { setView(item.id); setMobilePanel('list'); }}
                 style={{
@@ -806,6 +809,25 @@ export default function Dashboard({ user, setUser, mode }) {
           scanHistory={scanHistory}
           onClose={() => setExportModalOpen(false)}
           onExport={handleExport}
+        />
+      )}
+
+      {confirmDialog === 'logout' && (
+        <ConfirmDialog
+          title="Log out?"
+          message="You'll need to sign in again to access your inbox and scan history."
+          confirmLabel="Log out"
+          onConfirm={() => { setConfirmDialog(null); handleLogout(); }}
+          onCancel={() => setConfirmDialog(null)}
+        />
+      )}
+      {confirmDialog === 'clearHistory' && (
+        <ConfirmDialog
+          title="Clear all scan history?"
+          message="This permanently deletes all saved scan results. This cannot be undone."
+          confirmLabel="Clear history"
+          onConfirm={() => { setConfirmDialog(null); handleClearHistory(); }}
+          onCancel={() => setConfirmDialog(null)}
         />
       )}
     </div>

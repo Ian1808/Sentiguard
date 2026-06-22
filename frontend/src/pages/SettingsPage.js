@@ -46,7 +46,7 @@ function Toggle({ checked, onChange }) {
   );
 }
 
-export default function SettingsPage({ settings, onChange, user, mode, onClearCache }) {
+export default function SettingsPage({ settings, onChange, user, mode, onClearCache, onClearHistory, historyCount }) {
   const modeLabel = { user: 'Gmail (OAuth)', outlook: 'Microsoft (OAuth)', imap: 'IMAP', guest: 'Guest' }[mode] || mode;
   const ModeIcon = mode === 'imap' ? Server : Mail;
 
@@ -108,6 +108,15 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
               Clear cache
             </button>
           </Row>
+          {onClearHistory && (
+            <Row icon={<Trash2 size={15} color="var(--red)" />} title="Clear all scan history"
+              desc={`Permanently deletes all saved scan results${historyCount ? ` (${historyCount} scans)` : ''}. This cannot be undone.`}>
+              <button className="btn btn-secondary" style={{ fontSize: 11.5, color: 'var(--red)' }}
+                disabled={!historyCount} onClick={onClearHistory}>
+                Clear history
+              </button>
+            </Row>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '12px 14px', borderRadius: 10, background: 'var(--accent-glow)', border: '1px solid var(--accent-border)' }}>

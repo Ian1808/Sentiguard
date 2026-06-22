@@ -211,7 +211,7 @@ function SortBtn({ col, current, dir, onClick }) {
   );
 }
 
-export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) {
+export default function DashboardStats({ scanHistory, onDeleteItems }) {
   const [widgets,    setWidgets]    = useState(DEFAULT_WIDGETS);
   const [showCustom, setShowCustom] = useState(false);
   const [modalScan,  setModalScan]  = useState(null);
@@ -220,6 +220,7 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
   const [sortDir,    setSortDir]    = useState('desc');
   const [selected,   setSelected]   = useState(new Set());  // selected row keys
   const [selecting,  setSelecting]  = useState(false);      // selection mode on/off
+  const [displayCount, setDisplayCount] = useState(20);
 
   // Persist widget layout
   React.useEffect(() => {
@@ -436,20 +437,40 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
               ))}
             </div>
           </div>
-          <ResponsiveContainer width="100%" height={200}>
+          {/* Quick-read summary row — makes the chart legible at a glance
+              without needing to study legend colours */}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+            {[
+              { label: 'High', value: high, color: '#f87171' },
+              { label: 'Medium', value: medium, color: '#fbbf24' },
+              { label: 'Low', value: low, color: '#4ade80' },
+            ].map(s => (
+              <div key={s.label} style={{
+                flex: 1, minWidth: 70, background: 'var(--bg-elevated)', borderRadius: 8,
+                padding: '8px 10px', border: `1px solid ${s.color}33`,
+              }}>
+                <div style={{ fontSize: 18, fontWeight: 800, color: s.color, lineHeight: 1 }}>{s.value}</div>
+                <div style={{ fontSize: 9.5, color: 'var(--text-muted)', marginTop: 3, textTransform: 'uppercase', letterSpacing: 0.4 }}>{s.label}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ position: 'relative' }}>
+          <ResponsiveContainer width="100%" height={220}>
             {distChart==='pie' ? (
               <PieChart>
-                <Pie data={pieData} cx="50%" cy="50%" outerRadius={75} dataKey="value"
-                  label={({name,percent})=>`${name} ${(percent*100).toFixed(0)}%`} labelLine={false}>
-                  {pieData.map((e,i)=><Cell key={i} fill={e.color}/>)}
+                <Pie data={pieData} cx="50%" cy="50%" outerRadius={85} dataKey="value"
+                  label={({name,percent})=>`${name} ${(percent*100).toFixed(0)}%`} labelLine={false}
+                  animationBegin={0} animationDuration={500}>
+                  {pieData.map((e,i)=><Cell key={i} fill={e.color} stroke="var(--bg-base)" strokeWidth={2}/>)}
                 </Pie>
                 <Tooltip content={<T/>}/><Legend wrapperStyle={{fontSize:11}}/>
               </PieChart>
             ) : distChart==='donut' ? (
               <PieChart>
-                <Pie data={pieData} cx="50%" cy="50%" innerRadius={50} outerRadius={75} dataKey="value"
-                  label={({name,percent})=>`${name} ${(percent*100).toFixed(0)}%`} labelLine={false}>
-                  {pieData.map((e,i)=><Cell key={i} fill={e.color}/>)}
+                <Pie data={pieData} cx="50%" cy="50%" innerRadius={58} outerRadius={85} dataKey="value"
+                  label={({name,percent})=>`${name} ${(percent*100).toFixed(0)}%`} labelLine={false}
+                  animationBegin={0} animationDuration={500}>
+                  {pieData.map((e,i)=><Cell key={i} fill={e.color} stroke="var(--bg-base)" strokeWidth={2}/>)}
                 </Pie>
                 <Tooltip content={<T/>}/><Legend wrapperStyle={{fontSize:11}}/>
               </PieChart>
@@ -471,6 +492,20 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
               </BarChart>
             )}
           </ResponsiveContainer>
+          {distChart === 'donut' && (
+            <div style={{
+              position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -55%)',
+              textAlign: 'center', pointerEvents: 'none',
+            }}>
+              <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--text-primary)', lineHeight: 1 }}>
+                {scanHistory.length}
+              </div>
+              <div style={{ fontSize: 9.5, color: 'var(--text-muted)', marginTop: 2, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                Total scans
+              </div>
+            </div>
+          )}
+          </div>
         </div>
       );
 
@@ -513,6 +548,11 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
               </span>
             </h3>
             <div style={{ display:'flex', gap:6, alignItems:'center' }}>
+              <select value={displayCount} onChange={e => setDisplayCount(Number(e.target.value))}
+                style={{ width: 'auto', fontSize: 11, padding: '5px 8px' }}>
+                {[20, 50, 100].map(n => <option key={n} value={n}>Show {n}</option>)}
+                <option value={Infinity}>Show all</option>
+              </select>
               {selecting && selected.size > 0 && (
                 <button className="btn btn-secondary"
                   onClick={() => {
@@ -545,9 +585,9 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
               background:'var(--bg-elevated)', borderRadius:7, marginBottom:10,
               border:'1px solid var(--bg-border)', fontSize:11 }}>
               <input type="checkbox"
-                checked={selected.size === Math.min(sortedHistory.length, 30)}
+                checked={selected.size === Math.min(sortedHistory.length, displayCount)}
                 onChange={e => {
-                  if (e.target.checked) setSelected(new Set([...Array(Math.min(sortedHistory.length,30)).keys()]));
+                  if (e.target.checked) setSelected(new Set([...Array(Math.min(sortedHistory.length, displayCount)).keys()]));
                   else setSelected(new Set());
                 }}
                 style={{ width:14, height:14, accentColor:'var(--accent)', cursor:'pointer' }}
@@ -555,7 +595,7 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
               <span style={{ color:'var(--text-secondary)' }}>
                 {selected.size === 0
                   ? 'Select all visible'
-                  : `${selected.size} of ${Math.min(sortedHistory.length,30)} selected`}
+                  : `${selected.size} of ${Math.min(sortedHistory.length, displayCount)} selected`}
               </span>
               {selected.size > 0 && (
                 <button onClick={() => setSelected(new Set())}
@@ -579,7 +619,7 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
                 </tr>
               </thead>
               <tbody>
-                {sortedHistory.slice(0,30).map((s,i) => {
+                {sortedHistory.slice(0, displayCount).map((s,i) => {
                   const isSelected = selected.has(i);
                   return (
                     <tr key={i}
@@ -648,12 +688,6 @@ export default function DashboardStats({ scanHistory, onClear, onDeleteItems }) 
             style={{ fontSize:12, padding:'6px 12px', color:'var(--accent-light)' }}>
             <Settings size={13}/> Customise
           </button>
-          {onClear && (
-            <button className="btn btn-secondary" onClick={onClear}
-              style={{ fontSize:12, padding:'6px 12px', color:'var(--red)' }}>
-              <Trash2 size={13}/> Clear
-            </button>
-          )}
         </div>
       </div>
 
