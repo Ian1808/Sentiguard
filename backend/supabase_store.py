@@ -305,7 +305,7 @@ def _within_days(iso_ts, now, days):
 
 def get_recent_users(limit=25):
     res = supabase.table("users").select(
-        "id, email, name, mode, is_guest, created_at"
+        "id, email, name, mode, is_guest, created_at, is_blocked, blocked_at, blocked_reason"
     ).order("created_at", desc=True).limit(limit).execute()
     users = res.data or []
 
@@ -317,6 +317,42 @@ def get_recent_users(limit=25):
         except Exception:
             u["scan_count"] = None
     return users
+
+
+def get_admin_export_data():
+    """Full user list + scan counts + risk breakdown per user, for the
+    admin CSV export — not capped at 25 like the dashboard table."""
+    users_res = supabase.table("users").select(
+        "id, email, name, mode, is_guest, created_at, is_blocked"
+    ).order("created_at", desc=True).execute()
+    users = users_res.data or []
+
+    scans_res = supabase.table("scan_history").select("user_id, result").execute()
+    scans = scans_res.data or []
+
+    per_user = {}
+    for s in scans:
+        uid = s.get("user_id")
+        if not uid:
+            continue
+        level = (s.get("result") or {}).get("risk_level", "UNKNOWN")
+        bucket = per_user.setdefault(uid, {"total": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0})
+        bucket["total"] += 1
+        if level in bucket:
+            bucket[level] += 1
+
+    rows = []
+    for u in users:
+        b = per_user.get(u["id"], {"total": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0})
+        rows.append({
+            "email": u["email"], "name": u.get("name"),
+            "mode": "guest" if u.get("is_guest") else u.get("mode"),
+            "is_blocked": u.get("is_blocked", False),
+            "created_at": u.get("created_at"),
+            "total_scans": b["total"], "high_risk": b["HIGH"],
+            "medium_risk": b["MEDIUM"], "low_risk": b["LOW"],
+        })
+    return rows
 
 
 def get_admin_scan_trend(days=30):
@@ -345,20 +381,54 @@ def get_admin_scan_trend(days=30):
     return list(buckets.values())
 
 
-def get_top_flagged_senders(limit=10):
-    """Senders that show up most often in HIGH-risk scans, across all
-    users — a genuinely useful 'who's attacking us most' view."""
-    res = supabase.table("scan_history").select("result").execute()
-    rows = res.data or []
+def get_most_targeted_accounts(limit=10):
+    """How many HIGH-risk emails each of OUR accounts has received —
+    NOT the external sender addresses. Showing raw scam-sender addresses
+    in an admin view would leak metadata about what's actually arriving
+    in a specific user's inbox; this stays at 'which of our accounts is
+    most targeted', which the admin can already see in the users list
+    anyway, without exposing the content/correspondents of anyone's mail."""
+    scans_res = supabase.table("scan_history").select("user_id, result").execute()
+    scans = scans_res.data or []
     counts = {}
-    for r in rows:
-        result = r.get("result") or {}
+    for s in scans:
+        result = s.get("result") or {}
         if result.get("risk_level") != "HIGH":
             continue
-        sender = (result.get("sender") or "Unknown").strip()
-        counts[sender] = counts.get(sender, 0) + 1
+        uid = s.get("user_id")
+        if not uid:
+            continue
+        counts[uid] = counts.get(uid, 0) + 1
     ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
-    return [{"sender": s, "count": c} for s, c in ranked]
+    if not ranked:
+        return []
+    ids = [uid for uid, _ in ranked]
+    users_res = supabase.table("users").select("id, email").in_("id", ids).execute()
+    email_by_id = {u["id"]: u["email"] for u in (users_res.data or [])}
+    return [{"email": email_by_id.get(uid, "Unknown account"), "count": c} for uid, c in ranked]
+
+
+def block_user_account(user_id, reason=None):
+    supabase.table("users").update({
+        "is_blocked": True,
+        "blocked_at": datetime.now(timezone.utc).isoformat(),
+        "blocked_reason": reason,
+    }).eq("id", user_id).execute()
+
+
+def unblock_user_account(user_id):
+    supabase.table("users").update({
+        "is_blocked": False,
+        "blocked_at": None,
+        "blocked_reason": None,
+    }).eq("id", user_id).execute()
+
+
+def is_user_blocked(user_id):
+    res = supabase.table("users").select("is_blocked").eq("id", user_id).execute()
+    if not res.data:
+        return False
+    return bool(res.data[0].get("is_blocked"))
 
 
 def delete_user_account(user_id):

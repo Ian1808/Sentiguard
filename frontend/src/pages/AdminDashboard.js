@@ -6,11 +6,22 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   AreaChart, Area,
 } from 'recharts';
-import { Users, ScanLine, ShieldAlert, Cpu, RefreshCw, Loader, Search, Trash2, Activity } from 'lucide-react';
+import {
+  Users, ScanLine, ShieldAlert, Cpu, RefreshCw, Loader, Search, Trash2,
+  Activity, ShieldOff, ShieldCheck, Download, Sparkles, ExternalLink,
+} from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 
 const RISK_COLORS = { HIGH: '#f87171', MEDIUM: '#fbbf24', LOW: '#4ade80', UNKNOWN: '#6b7280' };
 const MODE_LABELS = { user: 'Gmail', outlook: 'Outlook', imap: 'IMAP', guest: 'Guest', unknown: 'Unknown' };
+const RANGE_OPTIONS = [
+  { value: 7, label: '7 days' },
+  { value: 14, label: '14 days' },
+  { value: 30, label: '1 month' },
+  { value: 90, label: '3 months' },
+  { value: 180, label: '6 months' },
+  { value: 365, label: '1 year' },
+];
 
 function StatCard({ icon, label, value, sub, color }) {
   return (
@@ -34,14 +45,26 @@ function formatUptime(seconds) {
   return `${m}m`;
 }
 
+function csvEscape(value) {
+  const str = String(value ?? '');
+  return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
 export default function AdminDashboard() {
   const [stats, setStats] = useState(null);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [rangeDays, setRangeDays] = useState(30);
   const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
+  const [blockTarget, setBlockTarget] = useState(null);
+  const [blockReason, setBlockReason] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const [retrainBusy, setRetrainBusy] = useState(false);
+  const [retrainStatus, setRetrainStatus] = useState(null);
+  const [retrainConfirmOpen, setRetrainConfirmOpen] = useState(false);
 
   const loadUsers = useCallback(async (q) => {
     try {
@@ -50,11 +73,11 @@ export default function AdminDashboard() {
     } catch (e) { /* surfaced via the main error state on initial load */ }
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (days) => {
     setLoading(true); setError('');
     try {
       const [statsRes, usersRes] = await Promise.all([
-        axios.get(`${API}/admin/stats`),
+        axios.get(`${API}/admin/stats`, { params: { days: days || rangeDays } }),
         axios.get(`${API}/admin/users?limit=25`),
       ]);
       setStats(statsRes.data);
@@ -64,25 +87,103 @@ export default function AdminDashboard() {
     } finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const loadRetrainStatus = useCallback(async () => {
+    try {
+      const r = await axios.get(`${API}/admin/retrain/status`);
+      setRetrainStatus(r.data);
+    } catch (e) { /* non-critical, just skip showing it */ }
+  }, []);
+
+  useEffect(() => { load(rangeDays); loadRetrainStatus(); }, [load, loadRetrainStatus]);
+
+  // Re-fetch just the time-windowed stats when the range changes (after initial load)
+  useEffect(() => {
+    if (!loading && stats) {
+      axios.get(`${API}/admin/stats`, { params: { days: rangeDays } })
+        .then(r => setStats(r.data)).catch(() => {});
+    }
+  }, [rangeDays]);
 
   // Debounced search-as-you-type against the backend
   useEffect(() => {
     const t = setTimeout(() => { if (!loading) loadUsers(search); }, 350);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, loading, loadUsers]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    setDeleting(true);
+    setBusyId(deleteTarget.id);
     try {
       await axios.delete(`${API}/admin/users/${deleteTarget.id}`);
       setDeleteTarget(null);
       loadUsers(search);
-      load(); // refresh stat cards too, since user count changed
+      load(rangeDays);
     } catch (e) {
       alert(e.response?.data?.error || 'Could not delete this user.');
-    } finally { setDeleting(false); }
+    } finally { setBusyId(null); }
+  };
+
+  const handleBlock = async () => {
+    if (!blockTarget) return;
+    setBusyId(blockTarget.id);
+    try {
+      await axios.post(`${API}/admin/users/${blockTarget.id}/block`, { reason: blockReason || undefined });
+      setBlockTarget(null); setBlockReason('');
+      loadUsers(search);
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not block this user.');
+    } finally { setBusyId(null); }
+  };
+
+  const handleUnblock = async (u) => {
+    setBusyId(u.id);
+    try {
+      await axios.post(`${API}/admin/users/${u.id}/unblock`);
+      loadUsers(search);
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not unblock this user.');
+    } finally { setBusyId(null); }
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const r = await axios.get(`${API}/admin/export`);
+      const rows = r.data.rows || [];
+      const headers = ['Email', 'Name', 'Mode', 'Blocked', 'Joined', 'Total Scans', 'High Risk', 'Medium Risk', 'Low Risk'];
+      const lines = [headers.join(',')];
+      rows.forEach(row => {
+        lines.push([
+          csvEscape(row.email), csvEscape(row.name), csvEscape(row.mode),
+          csvEscape(row.is_blocked ? 'Yes' : 'No'),
+          csvEscape(row.created_at ? new Date(row.created_at).toLocaleDateString() : ''),
+          csvEscape(row.total_scans), csvEscape(row.high_risk), csvEscape(row.medium_risk), csvEscape(row.low_risk),
+        ].join(','));
+      });
+      const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `sentiguard-admin-report-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not generate the export.');
+    } finally { setExporting(false); }
+  };
+
+  const handleRetrain = async () => {
+    setRetrainConfirmOpen(false);
+    setRetrainBusy(true);
+    try {
+      const r = await axios.post(`${API}/admin/retrain`);
+      alert(r.data.message || 'Retrain triggered.');
+      setTimeout(loadRetrainStatus, 2000);
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not trigger retraining.');
+    } finally { setRetrainBusy(false); }
   };
 
   if (loading) return (
@@ -110,15 +211,36 @@ export default function AdminDashboard() {
     <div style={{ flex: 1, overflowY: 'auto', width: '100%' }}>
       <div style={{ maxWidth: 1000, margin: '0 auto', padding: 'clamp(16px,4vw,32px)' }}>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
           <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)' }}>Admin Dashboard</h1>
-          <button onClick={load} className="btn btn-secondary" style={{ fontSize: 11.5 }}>
-            <RefreshCw size={12} /> Refresh
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={handleExport} disabled={exporting} className="btn btn-secondary" style={{ fontSize: 11.5 }}>
+              <Download size={12} /> {exporting ? 'Exporting…' : 'Export Report'}
+            </button>
+            <button onClick={() => load(rangeDays)} className="btn btn-secondary" style={{ fontSize: 11.5 }}>
+              <RefreshCw size={12} /> Refresh
+            </button>
+          </div>
         </div>
-        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 22 }}>
+        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 16 }}>
           Site-wide usage across every account — only visible to admins.
         </p>
+
+        {/* Time range selector */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 22, flexWrap: 'wrap' }}>
+          <span className="section-label">Activity window</span>
+          {RANGE_OPTIONS.map(o => (
+            <button key={o.value} onClick={() => setRangeDays(o.value)}
+              style={{
+                fontSize: 11.5, fontWeight: 600, padding: '5px 12px', borderRadius: 99, cursor: 'pointer',
+                border: rangeDays === o.value ? '1px solid var(--accent)' : '1px solid var(--bg-border)',
+                background: rangeDays === o.value ? 'var(--accent-glow)' : 'var(--bg-elevated)',
+                color: rangeDays === o.value ? 'var(--accent-light)' : 'var(--text-secondary)',
+              }}>
+              {o.label}
+            </button>
+          ))}
+        </div>
 
         {/* Stat cards */}
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 22 }}>
@@ -167,7 +289,9 @@ export default function AdminDashboard() {
 
         {/* Scan trend (site-wide) */}
         <div className="card" style={{ marginBottom: 22 }}>
-          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 10 }}>Scan Activity (Last 30 Days, All Users)</h3>
+          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 10 }}>
+            Scan Activity (Last {RANGE_OPTIONS.find(o => o.value === rangeDays)?.label}, All Users)
+          </h3>
           <ResponsiveContainer width="100%" height={200}>
             <AreaChart data={stats.scan_trend || []}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--bg-border)" />
@@ -184,16 +308,22 @@ export default function AdminDashboard() {
           </ResponsiveContainer>
         </div>
 
-        {/* Top flagged senders */}
+        {/* Most targeted accounts — privacy note: this shows which of OUR
+            accounts receives the most high-risk mail, never the external
+            scam sender addresses (that would leak inbox content metadata
+            across users). */}
         <div className="card" style={{ marginBottom: 22 }}>
-          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 10 }}>Most Flagged Senders (High Risk)</h3>
-          {stats.top_flagged_senders?.length ? (
+          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 4 }}>Most Targeted Accounts</h3>
+          <p style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+            Which of your users receive the most high-risk emails — sender addresses are never shown here.
+          </p>
+          {stats.most_targeted_accounts?.length ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {stats.top_flagged_senders.map((s, i) => {
-                const max = stats.top_flagged_senders[0].count;
+              {stats.most_targeted_accounts.map((s, i) => {
+                const max = stats.most_targeted_accounts[0].count;
                 return (
                   <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', width: 220, flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.sender}</span>
+                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', width: 220, flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.email}</span>
                     <div style={{ flex: 1, height: 8, background: 'var(--bg-border)', borderRadius: 99, overflow: 'hidden' }}>
                       <div style={{ height: '100%', width: `${(s.count / max) * 100}%`, background: 'var(--red)', borderRadius: 99 }} />
                     </div>
@@ -204,6 +334,31 @@ export default function AdminDashboard() {
             </div>
           ) : (
             <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No high-risk emails detected yet.</p>
+          )}
+        </div>
+
+        {/* Model retraining */}
+        <div className="card" style={{ marginBottom: 22 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 4 }}>Model Retraining</h3>
+          <p style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.6 }}>
+            Triggers the automated retraining pipeline. A new model only deploys if it passes the bias/accuracy safety gate — a failed retrain never replaces the live model.
+          </p>
+          {retrainStatus?.configured === false ? (
+            <p style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              Not configured — set GITHUB_REPO and GITHUB_TOKEN on the backend to enable this.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <button className="btn btn-primary" disabled={retrainBusy} onClick={() => setRetrainConfirmOpen(true)}>
+                <Sparkles size={13} /> {retrainBusy ? 'Triggering…' : 'Retrain Model Now'}
+              </button>
+              {retrainStatus?.run && (
+                <a href={retrainStatus.run.html_url} target="_blank" rel="noreferrer"
+                  style={{ fontSize: 11.5, color: 'var(--accent-light)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  Last run: {retrainStatus.run.status} {retrainStatus.run.conclusion ? `(${retrainStatus.run.conclusion})` : ''} <ExternalLink size={11} />
+                </a>
+              )}
+            </div>
           )}
         </div>
 
@@ -223,7 +378,7 @@ export default function AdminDashboard() {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--bg-border)' }}>
-                  {['Email', 'Mode', 'Scans', 'Joined', ''].map(h => (
+                  {['Email', 'Mode', 'Status', 'Scans', 'Joined', ''].map(h => (
                     <th key={h} style={{ textAlign: 'left', padding: '6px 10px', color: 'var(--text-muted)', fontSize: 10.5, textTransform: 'uppercase', letterSpacing: 0.4 }}>{h}</th>
                   ))}
                 </tr>
@@ -235,22 +390,42 @@ export default function AdminDashboard() {
                     <td style={{ padding: '8px 10px' }}>
                       <span className="badge badge-accent">{MODE_LABELS[u.is_guest ? 'guest' : u.mode] || u.mode}</span>
                     </td>
+                    <td style={{ padding: '8px 10px' }}>
+                      {u.is_blocked
+                        ? <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--red)', display: 'flex', alignItems: 'center', gap: 4 }}><ShieldOff size={11} /> Blocked</span>
+                        : <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Active</span>}
+                    </td>
                     <td style={{ padding: '8px 10px', color: 'var(--text-secondary)' }}>{u.scan_count ?? '—'}</td>
                     <td style={{ padding: '8px 10px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                       {u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}
                     </td>
                     <td style={{ padding: '8px 10px' }}>
-                      <button onClick={() => setDeleteTarget(u)} title="Delete this account"
-                        style={{ background: 'none', border: '1px solid var(--bg-border)', borderRadius: 6, padding: 5, cursor: 'pointer', color: 'var(--text-muted)', display: 'flex' }}
-                        onMouseEnter={e => { e.currentTarget.style.color = 'var(--red)'; e.currentTarget.style.borderColor = 'rgba(248,113,113,0.4)'; }}
-                        onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--bg-border)'; }}>
-                        <Trash2 size={12} />
-                      </button>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {u.is_blocked ? (
+                          <button onClick={() => handleUnblock(u)} disabled={busyId === u.id} title="Unblock this account"
+                            style={{ background: 'none', border: '1px solid var(--bg-border)', borderRadius: 6, padding: 5, cursor: 'pointer', color: 'var(--green)', display: 'flex' }}>
+                            <ShieldCheck size={12} />
+                          </button>
+                        ) : (
+                          <button onClick={() => setBlockTarget(u)} disabled={busyId === u.id} title="Temporarily block this account"
+                            style={{ background: 'none', border: '1px solid var(--bg-border)', borderRadius: 6, padding: 5, cursor: 'pointer', color: 'var(--text-muted)', display: 'flex' }}
+                            onMouseEnter={e => { e.currentTarget.style.color = 'var(--yellow)'; e.currentTarget.style.borderColor = 'rgba(251,191,36,0.4)'; }}
+                            onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--bg-border)'; }}>
+                            <ShieldOff size={12} />
+                          </button>
+                        )}
+                        <button onClick={() => setDeleteTarget(u)} disabled={busyId === u.id} title="Permanently delete this account"
+                          style={{ background: 'none', border: '1px solid var(--bg-border)', borderRadius: 6, padding: 5, cursor: 'pointer', color: 'var(--text-muted)', display: 'flex' }}
+                          onMouseEnter={e => { e.currentTarget.style.color = 'var(--red)'; e.currentTarget.style.borderColor = 'rgba(248,113,113,0.4)'; }}
+                          onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--bg-border)'; }}>
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
                 {!users.length && (
-                  <tr><td colSpan={5} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <tr><td colSpan={6} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
                     {search ? `No users matching "${search}".` : 'No users yet.'}
                   </td></tr>
                 )}
@@ -261,11 +436,46 @@ export default function AdminDashboard() {
 
         {deleteTarget && (
           <ConfirmDialog
-            title="Delete this user account?"
-            message={`"${deleteTarget.email}" and all of their scan history will be permanently deleted. This cannot be undone.`}
-            confirmLabel={deleting ? 'Deleting…' : 'Delete'}
+            title="Permanently delete this account?"
+            message={`"${deleteTarget.email}" and all of their scan history will be permanently deleted. Consider blocking instead if you just want to suspend access. This cannot be undone.`}
+            confirmLabel="Delete permanently"
             onConfirm={handleDelete}
             onCancel={() => setDeleteTarget(null)}
+          />
+        )}
+
+        {blockTarget && (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+            onClick={e => { if (e.target === e.currentTarget) setBlockTarget(null); }}>
+            <div className="card fade-in" style={{ maxWidth: 400, width: '100%', padding: 22 }}>
+              <h3 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>Block "{blockTarget.email}"?</h3>
+              <p style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6, marginBottom: 12 }}>
+                They'll be signed out of all access immediately and shown a notice until you unblock them. Their data is kept, nothing is deleted.
+              </p>
+              <textarea value={blockReason} onChange={e => setBlockReason(e.target.value)}
+                placeholder="Reason (shown to the user, optional)" rows={3}
+                style={{ width: '100%', fontSize: 12, marginBottom: 12, resize: 'vertical' }} />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setBlockTarget(null); setBlockReason(''); }}>
+                  Cancel
+                </button>
+                <button className="btn" style={{ flex: 1, justifyContent: 'center', background: 'var(--yellow)', color: '#1a1306' }}
+                  disabled={busyId === blockTarget.id} onClick={handleBlock}>
+                  {busyId === blockTarget.id ? 'Blocking…' : 'Block account'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {retrainConfirmOpen && (
+          <ConfirmDialog
+            title="Trigger model retraining?"
+            message="This kicks off the automated retraining pipeline on GitHub Actions. It downloads fresh source data, retrains, runs a bias/accuracy safety gate, and only deploys if it passes. This can take several minutes."
+            confirmLabel="Trigger retrain"
+            danger={false}
+            onConfirm={handleRetrain}
+            onCancel={() => setRetrainConfirmOpen(false)}
           />
         )}
       </div>

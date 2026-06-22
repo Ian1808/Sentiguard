@@ -27,7 +27,12 @@ create table if not exists public.users (
   ms_token_expiry       timestamptz,
 
   created_at            timestamptz default now(),
-  updated_at            timestamptz default now()
+  updated_at            timestamptz default now(),
+
+  -- Admin moderation: temporary block instead of permanent deletion
+  is_blocked            boolean default false,
+  blocked_at            timestamptz,
+  blocked_reason        text
 );
 
 create table if not exists public.scan_history (

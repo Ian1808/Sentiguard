@@ -53,6 +53,31 @@ def is_admin():
     email = session.get("user", {}).get("email", "")
     return bool(email) and email.lower() in ADMIN_EMAILS
 
+
+# Routes a blocked account must still be able to hit — otherwise they'd
+# have no way to even discover they're blocked, or to log out.
+_BLOCK_CHECK_EXEMPT = {
+    "login", "guest_login", "imap_login", "oauth_callback",
+    "get_user", "microsoft_login", "microsoft_oauth_callback",
+    "logout", "health",
+}
+
+@app.before_request
+def enforce_account_block():
+    if request.endpoint in _BLOCK_CHECK_EXEMPT:
+        return
+    user_id = session.get("user", {}).get("id")
+    if not user_id or session.get("mode") == "guest":
+        return
+    try:
+        if store.is_user_blocked(user_id):
+            return jsonify({
+                "error": "blocked",
+                "message": "Your account has been temporarily blocked. Contact support for assistance.",
+            }), 403
+    except Exception:
+        pass  # fail open on a transient DB error — don't lock everyone out over a blip
+
 # Microsoft OAuth (Outlook/Hotmail/Live) — optional, only required if you
 # want Outlook support. If unset, the /auth/microsoft/* routes return a
 # clear error instead of crashing the whole app at import time.
@@ -432,8 +457,19 @@ def oauth_callback():
 def get_user():
     if "user" not in session:
         return jsonify({"logged_in": False})
+    blocked = False
+    blocked_reason = None
+    user_id = session["user"].get("id")
+    if user_id and session.get("mode") != "guest":
+        try:
+            row = store.get_user_by_id(user_id)
+            blocked = bool(row and row.get("is_blocked"))
+            blocked_reason = row.get("blocked_reason") if row else None
+        except Exception:
+            pass
     return jsonify({"logged_in": True, "user": session["user"],
-                    "mode": session.get("mode", "guest"), "is_admin": is_admin()})
+                    "mode": session.get("mode", "guest"), "is_admin": is_admin(),
+                    "is_blocked": blocked, "blocked_reason": blocked_reason})
 
 
 @app.route("/auth/microsoft/login")
@@ -583,13 +619,19 @@ def admin_stats():
     if not is_admin():
         return jsonify({"error": "Admin access required"}), 403
     try:
+        days = int(request.args.get("days", 30))
+        days = days if days in (7, 14, 30, 90, 180, 365) else 30
+
         overview = store.get_admin_overview()
         overview["model"] = {
             "ensemble_accuracy": ml_predictor.MODEL_INFO.get("ensemble_acc"),
             "trained_at": ml_predictor.MODEL_INFO.get("trained_at"),
         }
-        overview["scan_trend"] = store.get_admin_scan_trend(days=30)
-        overview["top_flagged_senders"] = store.get_top_flagged_senders(limit=10)
+        overview["scan_trend"] = store.get_admin_scan_trend(days=days)
+        overview["scan_trend_days"] = days
+        # Privacy: shows which of OUR accounts is most targeted, never the
+        # actual scam sender addresses — see get_most_targeted_accounts().
+        overview["most_targeted_accounts"] = store.get_most_targeted_accounts(limit=10)
         uptime_seconds = (datetime.now(timezone.utc) - APP_START_TIME).total_seconds()
         overview["system"] = {
             "uptime_seconds": int(uptime_seconds),
@@ -618,6 +660,33 @@ def admin_users():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/admin/users/<user_id>/block", methods=["POST"])
+def admin_block_user(user_id):
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    if user_id == session.get("user", {}).get("id"):
+        return jsonify({"error": "You can't block your own account"}), 400
+    data = request.json or {}
+    try:
+        store.block_user_account(user_id, reason=data.get("reason"))
+        return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/users/<user_id>/unblock", methods=["POST"])
+def admin_unblock_user(user_id):
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    try:
+        store.unblock_user_account(user_id)
+        return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/admin/users/<user_id>", methods=["DELETE"])
 def admin_delete_user(user_id):
     if not is_admin():
@@ -627,6 +696,70 @@ def admin_delete_user(user_id):
     try:
         store.delete_user_account(user_id)
         return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/export")
+def admin_export():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    try:
+        return jsonify({"rows": store.get_admin_export_data()})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+GITHUB_REPO = os.environ.get("GITHUB_REPO")            # e.g. "yourname/sentiguard"
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")          # PAT with "Actions: write" permission
+RETRAIN_WORKFLOW_FILE = os.environ.get("RETRAIN_WORKFLOW_FILE", "retrain-model.yml")
+
+@app.route("/admin/retrain", methods=["POST"])
+def admin_trigger_retrain():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    if not GITHUB_REPO or not GITHUB_TOKEN:
+        return jsonify({"error": "Retraining isn't configured on this server "
+                                  "(GITHUB_REPO / GITHUB_TOKEN env vars missing)"}), 503
+    try:
+        resp = requests.post(
+            f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{RETRAIN_WORKFLOW_FILE}/dispatches",
+            headers={"Authorization": f"Bearer {GITHUB_TOKEN}",
+                     "Accept": "application/vnd.github+json"},
+            json={"ref": "main"},
+        )
+        if resp.status_code == 204:
+            return jsonify({"success": True,
+                            "message": "Retrain workflow triggered. It will only deploy a new model if it passes the bias/accuracy safety gate."})
+        return jsonify({"error": f"GitHub API returned {resp.status_code}: {resp.text[:300]}"}), 502
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/retrain/status")
+def admin_retrain_status():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    if not GITHUB_REPO or not GITHUB_TOKEN:
+        return jsonify({"configured": False})
+    try:
+        resp = requests.get(
+            f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{RETRAIN_WORKFLOW_FILE}/runs?per_page=1",
+            headers={"Authorization": f"Bearer {GITHUB_TOKEN}",
+                     "Accept": "application/vnd.github+json"},
+        )
+        data = resp.json()
+        runs = data.get("workflow_runs", [])
+        if not runs:
+            return jsonify({"configured": True, "run": None})
+        r = runs[0]
+        return jsonify({"configured": True, "run": {
+            "status": r.get("status"), "conclusion": r.get("conclusion"),
+            "created_at": r.get("created_at"), "html_url": r.get("html_url"),
+        }})
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
