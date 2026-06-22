@@ -131,7 +131,7 @@ def graph_extract_body(message):
     body = message.get("body", {})
     content = body.get("content", "")
     if body.get("contentType") == "html":
-        return re.sub(r"<[^>]+>", " ", content)
+        return html_to_text(content)
     return content
 
 
@@ -163,6 +163,23 @@ def creds_from_db():
     return creds
 
 
+def html_to_text(html):
+    """Convert HTML email body to plain text, properly removing entire
+    <style>/<script> blocks (including their content — CSS/JS text has no
+    angle brackets, so a naive tag-strip leaves raw CSS/JS behind as visible
+    'content', which is what was showing up in the Email Content box)."""
+    html = re.sub(r"<style[^>]*>.*?</style>", " ", html, flags=re.DOTALL | re.IGNORECASE)
+    html = re.sub(r"<script[^>]*>.*?</script>", " ", html, flags=re.DOTALL | re.IGNORECASE)
+    html = re.sub(r"<!--.*?-->", " ", html, flags=re.DOTALL)  # HTML comments (often hide MSO/Outlook CSS)
+    text = re.sub(r"<[^>]+>", " ", html)
+    text = re.sub(r"&nbsp;", " ", text)
+    text = re.sub(r"&amp;", "&", text)
+    text = re.sub(r"&[a-z]+;", " ", text)  # other HTML entities
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
 def extract_body(payload):
     if payload.get("mimeType") == "text/plain":
         data = payload.get("body", {}).get("data", "")
@@ -172,7 +189,7 @@ def extract_body(payload):
         data = payload.get("body", {}).get("data", "")
         if data:
             html = base64.urlsafe_b64decode(data).decode("utf-8", errors="ignore")
-            return re.sub(r"<[^>]+>", " ", html)
+            return html_to_text(html)
     for part in payload.get("parts", []):
         result = extract_body(part)
         if result: return result
@@ -686,11 +703,12 @@ def analyse_email(email_id):
                         break
                     elif ct == "text/html" and not body:
                         html = part.get_payload(decode=True).decode("utf-8", errors="ignore")
-                        body = re.sub(r"<[^>]+>", " ", html)
+                        body = html_to_text(html)
             else:
                 payload = msg.get_payload(decode=True)
                 if payload:
-                    body = payload.decode("utf-8", errors="ignore")
+                    raw = payload.decode("utf-8", errors="ignore")
+                    body = html_to_text(raw) if msg.get_content_type() == "text/html" else raw
             mail.logout()
 
         else:
@@ -829,9 +847,14 @@ def bulk_analyse():
                         if part.get_content_type() == "text/plain":
                             body = part.get_payload(decode=True).decode("utf-8", errors="ignore")
                             break
+                        elif part.get_content_type() == "text/html" and not body:
+                            html = part.get_payload(decode=True).decode("utf-8", errors="ignore")
+                            body = html_to_text(html)
                 else:
                     pl = msg.get_payload(decode=True)
-                    if pl: body = pl.decode("utf-8", errors="ignore")
+                    if pl:
+                        raw = pl.decode("utf-8", errors="ignore")
+                        body = html_to_text(raw) if msg.get_content_type() == "text/html" else raw
                 fetched.append({"id": eid, "subject": subject, "sender": sender, "body": body})
             except Exception as e:
                 fetched.append({"id": eid, "error": str(e)})

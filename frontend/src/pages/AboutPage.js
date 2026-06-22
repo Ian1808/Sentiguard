@@ -84,11 +84,11 @@ export default function AboutPage() {
         </div>
 
         {/* Info chips */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 10, marginBottom: 20 }}>
+        <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))', gap:10, marginBottom:20 }}>
           {[
             { label: 'Student', value: 'Wong Yee Hang (TP067111)' },
             { label: 'Programme', value: 'CS (Cyber Security) — APU3F2509CS(CYB)' },
-            { label: 'System', value: 'SentiGuard v2.0' },
+            { label: 'System', value: 'SentiGuard v1.0' },
             { label: 'SDG', value: 'SDG 9 — Innovation & Infrastructure' },
           ].map((item, i) => (
             <div key={i} className="card" style={{ padding: '11px 14px' }}>
