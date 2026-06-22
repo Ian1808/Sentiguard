@@ -33,6 +33,34 @@ Standard held-out test split: **98.5% accuracy**, balanced precision/recall (0.9
 
 **Known remaining limitation:** emails containing "click here" still skew toward SCAM regardless of context, because that phrase is heavily scam-coded across every source dataset. Worth knowing about, not hidden.
 
+## Automated weekly retraining (CI pipeline)
+
+`.github/workflows/retrain-model.yml` runs every Monday (and on-demand via the Actions tab):
+
+1. Downloads the source datasets fresh from Kaggle
+2. Regenerates the synthetic English + Malay data
+3. Retrains the model
+4. **Runs `validate_model.py` as a hard safety gate** before anything gets deployed:
+   - Sanity check pass rate must be ≥85%
+   - Held-out accuracy must be ≥95%
+   - New model can't score more than 2 percentage points worse than the model currently live (regression check against a backup of the previous model)
+5. Only if all checks pass: commits the new `.pkl` files and pushes to `main` — Render then auto-redeploys exactly like a normal manual push
+6. If any check fails: the job fails, nothing gets committed, the live model keeps running untouched, and GitHub automatically emails you a workflow-failure notification
+
+**This is the guardrail that stops the pipeline from silently reintroducing bias** — a retrain that quietly drifts back toward something like the original Enron-skewed model would fail the gate and never reach production.
+
+### One-time setup required
+
+To let the workflow download Kaggle datasets, add two repo secrets (GitHub repo → Settings → Secrets and variables → Actions → New repository secret):
+- `KAGGLE_USERNAME` — your Kaggle username
+- `KAGGLE_KEY` — your Kaggle API key (Kaggle → Account → Create New API Token, downloads a `kaggle.json` containing both values)
+
+No other setup needed — `permissions: contents: write` in the workflow file already grants it push access using GitHub's built-in token.
+
+### Honest limitation
+
+The Kaggle source datasets (Nazario, Nigerian Fraud, etc.) are static historical corpora — they don't grow new rows weekly. So this pipeline mainly protects against **configuration drift and gives you a safe place to drop in new real-world samples over time** (e.g. if you start collecting actual reported scam emails), rather than magically discovering brand-new threats every week on its own. If you want genuinely fresh threat data, consider wiring in a feed that actually updates frequently — e.g. for the URL classifier specifically, services like OpenPhish or PhishTank publish continuously updated phishing URL lists, which would be a more honest fit for "automated updates" than the static email corpora used here.
+
 ## How to retrain yourself
 
 1. Download these into `ml/data/` (not included here — too large to ship in this package):

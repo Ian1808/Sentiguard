@@ -1,0 +1,83 @@
+name: Retrain email model
+
+# Runs weekly, plus can be triggered manually from the Actions tab.
+# Safety gate (validate_model.py) decides whether the new model actually
+# gets committed/deployed — a failed retrain never touches main.
+on:
+  schedule:
+    - cron: "0 3 * * 1"   # every Monday 03:00 UTC
+  workflow_dispatch: {}    # manual "Run workflow" button in GitHub UI
+
+permissions:
+  contents: write   # needed to commit the new .pkl files back to the repo
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install pandas scikit-learn kaggle
+
+      - name: Back up current (live) model for regression comparison
+        run: |
+          if [ -f ml/models/email_ensemble.pkl ]; then
+            cp ml/models/email_ensemble.pkl ml/models/email_ensemble.pkl.previous
+          fi
+
+      - name: Download source datasets from Kaggle
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          mkdir -p ml/data
+          kaggle datasets download -d naserabdullahalam/phishing-email-dataset -p ml/data --unzip
+          # That zip contains Nazario.csv, Nigerian_Fraud.csv, CEAS_08.csv, Enron.csv
+          # directly in ml/data/ after --unzip, matching what train_email_model.py expects.
+
+      - name: Generate synthetic training data
+        run: |
+          cd ml/training
+          python3 generate_synthetic_emails.py
+          python3 generate_synthetic_malay_emails.py
+
+      - name: Train model
+        run: |
+          cd ml/training
+          python3 train_email_model.py
+
+      - name: Validate new model (safety gate)
+        id: validate
+        run: |
+          cd ml/training
+          python3 validate_model.py
+
+      - name: Clean up large raw datasets and comparison file (don't commit these)
+        if: always()
+        run: |
+          rm -f ml/data/Nazario.csv ml/data/Nigerian_Fraud.csv ml/data/CEAS_08.csv ml/data/Enron.csv
+          rm -f ml/models/email_ensemble.pkl.previous
+
+      - name: Commit and push new model (only runs if validation passed)
+        if: success()
+        run: |
+          git config user.name "sentiguard-retrain-bot"
+          git config user.email "actions@github.com"
+          git add ml/models/email_classifier.pkl ml/models/email_ensemble.pkl
+          git diff --cached --quiet && echo "No model changes to commit" && exit 0
+          git commit -m "Automated weekly model retrain [skip ci]"
+          git push
+          # Render is connected to this repo and will auto-redeploy on this push.
+
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "::error::Retrain failed validation or crashed — the live model was NOT replaced. Check the job log above for details. GitHub sends a failure notification email automatically to repo watchers for scheduled workflow failures."

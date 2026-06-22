@@ -224,27 +224,19 @@ print(f"CV F1:       {cvf1.mean():.4f} ± {cvf1.std():.4f}")
 
 # ── Sanity check on held-out modern/legit & scam phrasing the model
 #    has never seen verbatim (quick bias smoke test) ─────────────
-sanity_checks = [
-    ("Your package from Amazon has shipped and will arrive Thursday. Track it in the app.", 0),
-    ("Thanks for your purchase! Your receipt is attached. Reply if you have questions.", 0),
-    ("Reminder: your dentist appointment is tomorrow at 10am.", 0),
-    ("URGENT: verify your bank account now or it will be suspended within 24 hours. Click here.", 1),
-    ("You have won a prize! Submit your bank details now to claim your reward.", 1),
-    ("Your parcel is held at customs, pay a small fee immediately to release it.", 1),
-    # Malay-language checks
-    ("Pesanan anda telah dihantar dan akan tiba esok. Sila jejak dalam aplikasi.", 0),
-    ("Bil Unifi anda telah dijana. Bayaran akan ditolak secara automatik bulan ini.", 0),
-    ("Tahniah! Anda telah memenangi RM50000. Hantar butiran bank anda sekarang untuk menuntut hadiah.", 1),
-    ("AMARAN: akaun anda akan digantung dalam 24 jam melainkan anda sahkan butiran sekarang. Klik di sini.", 1),
-]
+from sanity_checks import SANITY_CHECKS as sanity_checks
 print("\n--- Sanity check (bias smoke test) ---")
 sc_clean = [preprocess(t) for t, _ in sanity_checks]
 sc_vec = tfidf.transform(sc_clean)
 sc_prob = 0.50*lr.predict_proba(sc_vec) + 0.25*cnb.predict_proba(sc_vec) + 0.25*svc.predict_proba(sc_vec)
+correct = 0
 for (text, expected), prob in zip(sanity_checks, sc_prob[:,1]):
     pred = "SCAM" if prob >= 0.5 else "LEGIT"
-    flag = "OK" if (pred == "SCAM") == bool(expected) else "MISCLASSIFIED"
+    ok = (pred == "SCAM") == bool(expected)
+    correct += ok
+    flag = "OK" if ok else "MISCLASSIFIED"
     print(f"  [{flag:13}] p_scam={prob:.2f}  pred={pred:5}  expected={'SCAM' if expected else 'LEGIT':5}  — {text[:60]}")
+print(f"\nSanity check pass rate: {correct}/{len(sanity_checks)} ({100*correct/len(sanity_checks):.0f}%)")
 
 # ── Save ──────────────────────────────────────────────────────
 pipe_lr.fit(X, y)
