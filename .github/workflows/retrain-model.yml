@@ -68,14 +68,35 @@ jobs:
 
       - name: Commit and push new model (only runs if validation passed)
         if: success()
+        id: commit
         run: |
           git config user.name "sentiguard-retrain-bot"
           git config user.email "actions@github.com"
           git add ml/models/email_classifier.pkl ml/models/email_ensemble.pkl
-          git diff --cached --quiet && echo "No model changes to commit" && exit 0
-          git commit -m "Automated weekly model retrain [skip ci]"
-          git push
-          # Render is connected to this repo and will auto-redeploy on this push.
+          if git diff --cached --quiet; then
+            echo "No model changes to commit"
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "Automated weekly model retrain"
+            git push
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Render is connected to this repo, but its auto-deploy webhook
+          # isn't always reliable for commits pushed by github-actions[bot]
+          # using the default token — so we also trigger Render explicitly
+          # below rather than relying on it picking this push up on its own.
+
+      - name: Trigger Render deploy explicitly
+        if: success() && steps.commit.outputs.committed == 'true'
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK_URL secret not set — skipping explicit deploy trigger. Model was committed to GitHub but Render may not redeploy automatically. Add the secret (Render service Settings -> Deploy Hook) to fix this."
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "Render deploy triggered."
 
       - name: Notify on failure
         if: failure()
