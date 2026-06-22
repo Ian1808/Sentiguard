@@ -197,12 +197,18 @@ for _words in _trigger_categories.values():
     URGENCY_WORDS.extend(_words)
 URGENCY_WORDS = list(set(URGENCY_WORDS))  # deduplicate
 
-def detect_red_flags(subject: str, sender: str, body: str) -> list:
+def detect_red_flags(subject: str, sender: str, body: str):
     """
     Detect red flags using dataset-derived trigger word categories loaded
     from utils.json. Each category produces a specific, labelled flag.
+
+    Returns (flags, highlight_terms) — flags is the existing human-readable
+    list; highlight_terms is a flat, deduped list of the exact matched words
+    so the frontend can highlight them directly inside the displayed email
+    body, instead of just listing them disconnected from the actual text.
     """
     flags = []
+    highlight_terms = []
     text  = (subject + " " + body).lower()
 
     # ── Check each trigger category from the dataset ─────────────
@@ -221,6 +227,7 @@ def detect_red_flags(subject: str, sender: str, body: str) -> list:
         if found:
             examples = ", ".join(found[:3])
             flags.append(f"{label}: \"{examples}\"")
+            highlight_terms.extend(found)
 
     # ── Sender domain spoofing check (FREE_EMAIL_DOMAINS + IMPERSONATED_BRANDS from keywords.json) ──
     sender_lower = sender.lower()
@@ -235,9 +242,20 @@ def detect_red_flags(subject: str, sender: str, body: str) -> list:
         sus_tlds = utils.get("suspicious_tlds", [".xyz",".top",".click",".online",".tk",".ml",".ga",".cf"])
         if any(domain.endswith(t) for t in sus_tlds):
             flags.append(f"Suspicious URL domain detected: {domain}")
+            highlight_terms.append(url)
             break
 
-    return flags
+    # Dedupe while preserving order, drop anything trivially short (avoids
+    # highlighting noise like single short words that match too broadly)
+    seen = set()
+    deduped_terms = []
+    for t in highlight_terms:
+        tl = t.lower()
+        if tl not in seen and len(t) > 2:
+            seen.add(tl)
+            deduped_terms.append(t)
+
+    return flags, deduped_terms
 
 
 def detect_safe_indicators(subject: str, sender: str, body: str) -> list:
@@ -421,7 +439,7 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
     else:
         category = "Suspicious"
 
-    red_flags       = detect_red_flags(subject, sender, body)
+    red_flags, highlight_terms = detect_red_flags(subject, sender, body)
     safe_indicators = detect_safe_indicators(subject, sender, body)
 
     # If the model's overall verdict is "Legitimate", don't show keyword-based
@@ -431,6 +449,7 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
     # a phishing-style red flag once we've already decided it's legitimate).
     if category == "Legitimate":
         red_flags = []
+        highlight_terms = []
 
     if risk_level == "HIGH":
         verdict = f"This email shows strong indicators of {category.lower()} with a risk score of {risk_score}/100."
@@ -501,6 +520,7 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
         "risk_score":      risk_score,
         "verdict":         verdict,
         "red_flags":       red_flags,
+        "highlight_terms": highlight_terms,
         "safe_indicators": safe_indicators,
         "explanation":     explanation,
         "mitigation":      mitigation,

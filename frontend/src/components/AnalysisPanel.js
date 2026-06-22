@@ -112,18 +112,50 @@ function FeedbackButtons({ emailId }) {
   );
 }
 
+// Wraps occurrences of any term from `terms` in `text` with a highlighted
+// <mark>, case-insensitive, whole-word-ish matching. Lets someone see
+// exactly WHERE a red flag like "verify your email" actually appears in
+// the email, instead of just reading a list disconnected from the text.
+function highlightText(text, terms) {
+  if (!terms?.length) return text;
+  const escaped = terms
+    .filter(Boolean)
+    .map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length); // longer phrases first, avoids partial overlaps
+  if (!escaped.length) return text;
+  const re = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(re);
+  // String.split() with a single capturing group reliably alternates
+  // [non-match, match, non-match, match, ...] — odd indices are matches.
+  return parts.map((part, i) =>
+    i % 2 === 1
+      ? <mark key={i} style={{
+          background: 'rgba(248,113,113,0.28)', color: '#fca5a5', borderRadius: 3,
+          padding: '0 2px', fontWeight: 600,
+        }}>{part}</mark>
+      : <React.Fragment key={i}>{part}</React.Fragment>
+  );
+}
+
 function EmailBodySection({ email, analysis }) {
   const [expanded, setExpanded] = useState(false);
   const bodyText = analysis?.body || email?.body || email?.snippet || '';
   if (!bodyText) return null;
   const isLong    = bodyText.length > 300;
   const displayed = expanded || !isLong ? bodyText : bodyText.slice(0, 300);
+  const highlightTerms = analysis?.highlight_terms || [];
   return (
     <div className="card" style={{ marginBottom:14 }}>
-      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10 }}>
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10, flexWrap: 'wrap', gap: 6 }}>
         <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:13, fontWeight:600, color:'var(--text-secondary)' }}>
           <Mail size={14}/> Email Content
         </div>
+        {highlightTerms.length > 0 && (
+          <span style={{ fontSize: 10.5, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 2, background: 'rgba(248,113,113,0.45)', display: 'inline-block' }} />
+            Highlighted = flagged wording
+          </span>
+        )}
         {isLong && (
           <button onClick={() => setExpanded(e => !e)} style={{ background:'none', border:'none', color:'var(--text-muted)', cursor:'pointer', fontSize:11, display:'flex', alignItems:'center', gap:4 }}>
             {expanded ? <><ChevronUp size={12}/> Show less</> : <><ChevronDown size={12}/> Show more</>}
@@ -132,7 +164,7 @@ function EmailBodySection({ email, analysis }) {
       </div>
       <div style={{ position:'relative' }}>
         <div style={{ fontSize:12, color:'var(--text-secondary)', lineHeight:1.8, whiteSpace:'pre-wrap', wordBreak:'break-word', background:'var(--bg-base)', borderRadius:8, padding:'12px 14px', border:'1px solid var(--bg-border)', maxHeight: expanded ? 'none' : 200, overflow:'hidden' }}>
-          {displayed}
+          {highlightTerms.length ? highlightText(displayed, highlightTerms) : displayed}
           {!expanded && isLong && <span style={{ color:'var(--text-muted)' }}>…</span>}
         </div>
         {!expanded && isLong && (
