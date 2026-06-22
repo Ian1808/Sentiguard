@@ -17,6 +17,7 @@ const SORT_OPTIONS = [
 export default function EmailList({
   emails, loading, selected, onSelect, riskBadges, bulkScanning, bulkProgress,
   totalIds, emailsLoading, newIds, onQuickFeedback,
+  selectMode, selectedIds, onToggleSelect,
 }) {
   const [sortMode, setSortMode] = useState('inbox');
 
@@ -99,19 +100,28 @@ export default function EmailList({
         const isSel   = selected?.id === email.id;
         const isNew   = newIds?.has?.(email.id);
         const scanned = !!risk;
+        const isPicked = selectMode && selectedIds?.has?.(email.id);
         return (
-          <div key={email.id} onClick={() => onSelect(email)}
+          <div key={email.id} onClick={() => selectMode ? onToggleSelect(email.id) : onSelect(email)}
             className={`fade-in${isNew ? ' email-row-new' : ''}`}
             style={{
               padding:'12px 14px', borderBottom:'1px solid var(--bg-border)',
-              borderLeft: isSel ? '3px solid var(--accent)' : rc ? `3px solid ${rc.border}` : '3px solid transparent',
+              borderLeft: isPicked ? '3px solid var(--accent-light)' : isSel ? '3px solid var(--accent)' : rc ? `3px solid ${rc.border}` : '3px solid transparent',
               cursor:'pointer', transition:'background 0.15s ease, border-left-color 0.15s ease',
-              background: isSel ? 'var(--accent-glow)' : rc ? rc.bg : 'transparent',
+              background: isPicked ? 'var(--accent-glow)' : isSel ? 'var(--accent-glow)' : rc ? rc.bg : 'transparent',
               animationDelay: `${Math.min(idx, 12) * 18}ms`,
-              position: 'relative',
+              position: 'relative', display: 'flex', gap: 10,
             }}
-            onMouseEnter={e => { if (!isSel) e.currentTarget.style.background='var(--bg-hover)'; }}
-            onMouseLeave={e => { if (!isSel) e.currentTarget.style.background=rc ? rc.bg : 'transparent'; }}>
+            onMouseEnter={e => { if (!isSel && !isPicked) e.currentTarget.style.background='var(--bg-hover)'; }}
+            onMouseLeave={e => { if (!isSel && !isPicked) e.currentTarget.style.background=rc ? rc.bg : 'transparent'; }}>
+            {selectMode && (
+              <div style={{ flexShrink: 0, paddingTop: 2 }}>
+                {isPicked
+                  ? <CheckSquare size={16} color="var(--accent-light)" />
+                  : <Square size={16} color="var(--text-muted)" />}
+              </div>
+            )}
+            <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:3 }}>
               <span style={{ fontSize:13, fontWeight:600, flex:1, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', color: isSel ? 'var(--accent-light)' : 'var(--text-primary)' }}>
                 {email.subject || '(No Subject)'}
@@ -149,6 +159,7 @@ export default function EmailList({
                   </button>
                 </div>
               )}
+            </div>
             </div>
           </div>
         );

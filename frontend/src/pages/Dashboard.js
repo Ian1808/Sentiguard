@@ -3,7 +3,7 @@ import axios from 'axios';
 import { API } from '../utils/api';
 import {
   Mail, BarChart2, LogOut, RefreshCw, Menu, X,
-  Search, Zap, Download, Trash2, Loader, Info, Server
+  Search, Zap, Download, Trash2, Loader, Info, Server, CheckCircle, CheckSquare, Square
 } from 'lucide-react';
 import EmailList from '../components/EmailList';
 import AnalysisPanel from '../components/AnalysisPanel';
@@ -58,7 +58,7 @@ export default function Dashboard({ user, setUser, mode }) {
   const sliderTimer = useRef(null);
 
   const [filterQuery, setFilterQuery] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  
 
   const [selected, setSelected] = useState(null);
   const [analysis, setAnalysis] = useState(null);
@@ -71,6 +71,8 @@ export default function Dashboard({ user, setUser, mode }) {
   const [bulkScanning, setBulkScanning] = useState(false);
   const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
   const bulkCancelRef = useRef(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(new Set());
 
   const [view, setView] = useState('inbox');
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -175,7 +177,7 @@ export default function Dashboard({ user, setUser, mode }) {
     finally { if (!silent) setIdsLoading(false); }
   };
 
-  const loadFullInbox = () => fetchAllIds(searchQuery, { full: true });
+  const loadFullInbox = () => fetchAllIds(filterQuery, { full: true });
 
   const fetchEmailDetails = useCallback(async (ids, count) => {
     if (isImap) return;
@@ -321,8 +323,14 @@ export default function Dashboard({ user, setUser, mode }) {
   };
 
   const handleBulkScan = async () => {
-    const unscanned = (visibleEmails || []).filter(e => !riskBadges[e.id]);
-    if (!unscanned.length) { alert('All visible emails already scanned!'); return; }
+    const pool = selectMode && selectedIds.size
+      ? (visibleEmails || []).filter(e => selectedIds.has(e.id))
+      : (visibleEmails || []);
+    const unscanned = pool.filter(e => !riskBadges[e.id]);
+    if (!unscanned.length) {
+      showToast(selectMode ? 'Selected emails are already scanned' : 'All visible emails already scanned');
+      return;
+    }
     bulkCancelRef.current = false;
     setBulkScanning(true);
     setBulkProgress({ done: 0, total: unscanned.length });
@@ -343,6 +351,7 @@ export default function Dashboard({ user, setUser, mode }) {
       setBulkProgress({ done: i + 1, total: unscanned.length });
     }
     setBulkScanning(false);
+    if (selectMode) { setSelectMode(false); setSelectedIds(new Set()); }
   };
 
   const handleExport = (format, sortedSelection) => {
@@ -358,6 +367,12 @@ export default function Dashboard({ user, setUser, mode }) {
       showToast('Could not submit feedback, please try again');
     }
   };
+
+  const toggleEmailSelection = (id) => setSelectedIds(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
 
   const handleClearHistory = async () => {
     if (!window.confirm('Clear all scan history? This cannot be undone.')) return;
@@ -383,7 +398,10 @@ export default function Dashboard({ user, setUser, mode }) {
     setUser(null); window.location.href = '/';
   };
 
-  const unscannedCount = (visibleEmails || []).filter(e => !riskBadges[e.id]).length;
+  const scanPool = selectMode && selectedIds.size
+    ? (visibleEmails || []).filter(e => selectedIds.has(e.id))
+    : (visibleEmails || []);
+  const unscannedCount = scanPool.filter(e => !riskBadges[e.id]).length;
   const maxSlider = isImap ? emails.length : totalIds;
   const ModeIcon = isImap ? Server : Mail;
 
@@ -459,7 +477,7 @@ export default function Dashboard({ user, setUser, mode }) {
         <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
             <span className="section-label">Mailbox</span>
-            <button onClick={() => fetchAllIds(searchQuery)}
+            <button onClick={() => fetchAllIds(filterQuery)}
               style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, fontWeight: 500 }}
               onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent-border)'; e.currentTarget.style.background = 'var(--accent-glow)'; }}
               onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--bg-border)'; e.currentTarget.style.background = 'var(--bg-elevated)'; }}>
@@ -630,16 +648,12 @@ export default function Dashboard({ user, setUser, mode }) {
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
             {view === 'inbox' && (
               <>
-                {/* Search — hidden on mobile, shown via icon */}
-                {(isGmail || isOutlook) && !isMobile && (
-                  <form onSubmit={e => { e.preventDefault(); fetchAllIds(searchQuery); }} style={{ display: 'flex', gap: 5 }}>
-                    <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-                      placeholder="from:, subject:…"
-                      style={{ width: 180, padding: '5px 10px', fontSize: 12 }} />
-                    <button type="submit" className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 11 }}>
-                      <Search size={11} />
-                    </button>
-                  </form>
+                {!bulkScanning && (
+                  <button onClick={() => { setSelectMode(m => !m); setSelectedIds(new Set()); }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 11, padding: '5px 10px', color: selectMode ? 'var(--accent-light)' : 'var(--text-secondary)', borderColor: selectMode ? 'var(--accent-border)' : undefined }}>
+                    {selectMode ? 'Cancel' : (!isMobile ? 'Select' : <CheckCircle size={11} />)}
+                  </button>
                 )}
                 {bulkScanning ? (
                   <button onClick={() => bulkCancelRef.current = true} className="btn btn-secondary"
@@ -649,7 +663,7 @@ export default function Dashboard({ user, setUser, mode }) {
                 ) : (
                   <button onClick={handleBulkScan} disabled={idsLoading || unscannedCount === 0} className="btn btn-secondary"
                     style={{ fontSize: 11, padding: '5px 10px', color: 'var(--yellow)', opacity: unscannedCount ? 1 : 0.4 }}>
-                    <Zap size={11} />{!isMobile && ` Scan (${unscannedCount})`}
+                    <Zap size={11} />{!isMobile && ` Scan ${selectMode && selectedIds.size ? 'Selected ' : ''}(${unscannedCount})`}
                   </button>
                 )}
               </>
@@ -662,9 +676,15 @@ export default function Dashboard({ user, setUser, mode }) {
           <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--bg-border)', background: 'var(--bg-base)', display: 'flex', alignItems: 'center', gap: 8 }}>
             <Search size={11} color="var(--text-muted)" />
             <input value={filterQuery} onChange={e => setFilterQuery(e.target.value)}
-              placeholder="Filter by subject, sender…"
+              onKeyDown={e => { if (e.key === 'Enter' && (isGmail || isOutlook)) fetchAllIds(filterQuery); }}
+              placeholder={(isGmail || isOutlook) ? "Filter loaded emails — press Enter to search your whole inbox" : "Filter by subject, sender…"}
               style={{ flex: 1, background: 'transparent', border: 'none', padding: '0', fontSize: 12, outline: 'none' }} />
-            {filterQuery && <button onClick={() => setFilterQuery('')} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 11 }}>✕</button>}
+            {filterQuery && (isGmail || isOutlook) && (
+              <span style={{ fontSize: 9.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 3 }}>
+                <kbd style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 4, padding: '1px 5px', fontSize: 9 }}>↵</kbd> search inbox
+              </span>
+            )}
+            {filterQuery && <button onClick={() => { setFilterQuery(''); }} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 11 }}>✕</button>}
             {bulkScanning && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                 <div style={{ width: 60, height: 3, background: 'var(--bg-border)', borderRadius: 99, overflow: 'hidden' }}>
@@ -678,6 +698,22 @@ export default function Dashboard({ user, setUser, mode }) {
                 {(visibleEmails || []).length} shown · {totalIds.toLocaleString()} total
               </span>
             )}
+          </div>
+        )}
+
+        {selectMode && (
+          <div style={{ padding: '6px 14px', borderBottom: '1px solid var(--accent-border)', background: 'var(--accent-glow)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent-light)' }}>
+              {selectedIds.size} selected
+            </span>
+            <button onClick={() => setSelectedIds(new Set((visibleEmails || []).map(e => e.id)))}
+              style={{ background: 'none', border: 'none', color: 'var(--accent-light)', fontSize: 11, cursor: 'pointer', textDecoration: 'underline' }}>
+              Select all visible
+            </button>
+            <button onClick={() => setSelectedIds(new Set())}
+              style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: 11, cursor: 'pointer', textDecoration: 'underline' }}>
+              Clear
+            </button>
           </div>
         )}
 
@@ -699,7 +735,8 @@ export default function Dashboard({ user, setUser, mode }) {
                     selected={selected} onSelect={handleSelect} riskBadges={riskBadges}
                     bulkScanning={bulkScanning} bulkProgress={bulkProgress}
                     totalIds={totalIds} emailsLoading={emailsLoading} newIds={newIds}
-                    onQuickFeedback={handleQuickFeedback} />
+                    onQuickFeedback={handleQuickFeedback}
+                    selectMode={selectMode} selectedIds={selectedIds} onToggleSelect={toggleEmailSelection} />
                 </div>
               )}
               {/* Analysis panel — full screen on mobile when selected */}
