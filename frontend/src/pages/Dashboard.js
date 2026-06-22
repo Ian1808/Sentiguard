@@ -98,7 +98,6 @@ export default function Dashboard({ user, setUser, mode }) {
     }
     fetchAllIds('', { silent: hadCache });
     loadHistory();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Close sidebar when switching to mobile
   useEffect(() => { if (isMobile) setSidebarOpen(false); }, [isMobile]);
@@ -226,7 +225,6 @@ export default function Dashboard({ user, setUser, mode }) {
         });
       }
     } catch (e) { console.error(e); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isImap, persistCache]);
 
   useEffect(() => {
