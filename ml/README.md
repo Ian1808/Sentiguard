@@ -59,3 +59,15 @@ Standard held-out test split: **98.5% accuracy**, balanced precision/recall (0.9
 ## On "is NLP better for this?"
 
 TF-IDF + classical ML *is* NLP — just bag-of-words rather than semantic embeddings. A transformer-based model (e.g. DistilBERT, sentence-transformers) would likely generalize better to paraphrased/novel scam wording, since it understands meaning rather than just word overlap. But it comes with real costs for this deployment: ~250MB+ model size vs. ~5MB here, and noticeably slower inference — risky on a free-tier Render instance that already cold-starts after inactivity. Worth revisiting once the product has traction and can justify a paid tier with more RAM/CPU headroom; not the highest-value next step right now given the data fix already closed most of the gap.
+
+## Malay-language support (added)
+
+The model previously had **zero** Bahasa Malaysia training data — its TF-IDF vocabulary didn't recognize Malay words at all, so a scam written in Malay only got flagged if it happened to share English words, digits, or URL patterns with the English training data.
+
+Added `generate_synthetic_malay_emails.py` — same template+slot-filling approach as the English generator, covering common Malaysian legit (Shopee, Grab, Maybank, CIMB, Unifi, LHDN, KWSP, AirAsia) and scam patterns (account suspension, lottery wins, customs fees, fake loans, job scams, OTP scams), including both full formal-letter style and shorter SMS-style scam phrasing.
+
+Also added a Bahasa Malaysia stopword list to `train_email_model.py`'s preprocessing step, kept separate from the English stopword list since both languages now coexist in training data.
+
+**Result on Malay-language sanity checks:** 10/10 correct (previously, with zero Malay data, the model got correct answers somewhat by coincidence — matching on shared digits/URL patterns rather than real Malay understanding — and missed a legitimate Unifi bill notification as a false positive). One iteration was needed: an initial pass under-covered short-form, greeting-less scam phrasing (closer to how real scam texts read), which was fixed by adding more of that style to the templates.
+
+**Known limitation:** still synthetic data, not real-world Malay scam samples. If you can get access to actual reported Malay-language scam emails (e.g. via a Cybersecurity Malaysia collaboration, as in your roadmap), replacing/supplementing the synthetic set with real examples would likely improve generalization further — synthetic templates, however varied, still have a "shape" the model could in theory learn to recognize as synthetic rather than the underlying scam pattern itself.

@@ -57,6 +57,15 @@ STOP = {
     'so','than','too','very','s','t','can','will','just','don','should','now','d',
     'll','m','o','re','ve','y','ain','also','however','would','could','might',
     'shall','may','must',
+    # Bahasa Malaysia stopwords (common function words, kept distinct from
+    # the English list above since both languages now appear in training data)
+    'yang','dan','di','ke','dari','untuk','pada','dengan','ini','itu','adalah',
+    'akan','atau','juga','telah','tidak','kami','anda','saya','kita','mereka',
+    'dia','sila','boleh','ialah','bagi','oleh','dalam','sebagai','seperti','jika',
+    'kepada','tetapi','kerana','supaya','hanya','masih','lagi','sudah','belum',
+    'satu','dua','tiga','semua','setiap','suatu','para','antara','tanpa','melalui',
+    'serta','sama','lebih','sangat','amat','mana','bila','sini','sana','itulah',
+    'inilah','adakah','apakah','ada','bukan','tak','pun','lah','kah','nya','mu','ku',
 }
 
 def preprocess(text):
@@ -140,6 +149,14 @@ df_synth_scam  = load_synth("synthetic_scam.csv", 1)
 print(f"Synthetic legit (modern, full emails):  {len(df_synth_legit):,} rows")
 print(f"Synthetic scam (modern, full emails):   {len(df_synth_scam):,} rows")
 
+# ── Source 7 & 8: Malay-language synthetic emails — the model previously
+#    had ZERO Bahasa Malaysia training data, so Malay-written scams got no
+#    real signal from the model beyond stray English/URL tokens. ─────────
+df_synth_legit_ms = load_synth("synthetic_legit_ms.csv", 0)
+df_synth_scam_ms  = load_synth("synthetic_scam_ms.csv", 1)
+print(f"Synthetic legit (Malay):                 {len(df_synth_legit_ms):,} rows")
+print(f"Synthetic scam (Malay):                  {len(df_synth_scam_ms):,} rows")
+
 # ── Combine, with synthetic data upsampled so it isn't drowned out ──
 # Real phishing/scam stays as-is (it's gold-standard quality).
 # Synthetic legit/scam repeated 3x — genuine variety from slot-filling,
@@ -151,6 +168,7 @@ df_all = pd.concat([
     df_ceas_0, df_ceas_1,
     df_enron_legit,
 ] + [df_synth_legit] * SYNTH_REPEAT + [df_synth_scam] * SYNTH_REPEAT
+  + [df_synth_legit_ms] * SYNTH_REPEAT + [df_synth_scam_ms] * SYNTH_REPEAT
 ).sample(frac=1, random_state=42).reset_index(drop=True)
 
 df_all = df_all.drop_duplicates(subset=['clean'])
@@ -213,6 +231,11 @@ sanity_checks = [
     ("URGENT: verify your bank account now or it will be suspended within 24 hours. Click here.", 1),
     ("You have won a prize! Submit your bank details now to claim your reward.", 1),
     ("Your parcel is held at customs, pay a small fee immediately to release it.", 1),
+    # Malay-language checks
+    ("Pesanan anda telah dihantar dan akan tiba esok. Sila jejak dalam aplikasi.", 0),
+    ("Bil Unifi anda telah dijana. Bayaran akan ditolak secara automatik bulan ini.", 0),
+    ("Tahniah! Anda telah memenangi RM50000. Hantar butiran bank anda sekarang untuk menuntut hadiah.", 1),
+    ("AMARAN: akaun anda akan digantung dalam 24 jam melainkan anda sahkan butiran sekarang. Klik di sini.", 1),
 ]
 print("\n--- Sanity check (bias smoke test) ---")
 sc_clean = [preprocess(t) for t, _ in sanity_checks]
