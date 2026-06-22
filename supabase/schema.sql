@@ -42,12 +42,26 @@ create index if not exists idx_scan_history_user_id on public.scan_history(user_
 create index if not exists idx_scan_history_email_id on public.scan_history(email_id);
 create index if not exists idx_users_email on public.users(email);
 
+-- Multi-account: lets one person link several Gmail/Outlook/IMAP accounts
+-- and switch between them. `owner_id` is the anchor identity (whichever
+-- account they first ever logged in with); `linked_user_id` points to an
+-- additional account row in `users` that belongs to that same person.
+create table if not exists public.linked_accounts (
+  id              uuid primary key default gen_random_uuid(),
+  owner_id        uuid not null references public.users(id) on delete cascade,
+  linked_user_id  uuid not null references public.users(id) on delete cascade,
+  created_at      timestamptz default now(),
+  unique (owner_id, linked_user_id)
+);
+create index if not exists idx_linked_accounts_owner on public.linked_accounts(owner_id);
+
 -- Row Level Security
 -- The backend talks to Supabase using the service_role key (server-to-server),
 -- which bypasses RLS entirely. RLS below only matters if you ever let the
 -- frontend hit Supabase directly with the anon key — harmless to enable now.
 alter table public.users enable row level security;
 alter table public.scan_history enable row level security;
+alter table public.linked_accounts enable row level security;
 
 create policy "service role full access users"
   on public.users for all
@@ -55,4 +69,8 @@ create policy "service role full access users"
 
 create policy "service role full access scan_history"
   on public.scan_history for all
+  using (true) with check (true);
+
+create policy "service role full access linked_accounts"
+  on public.linked_accounts for all
   using (true) with check (true);

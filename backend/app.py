@@ -270,6 +270,13 @@ def login():
     import secrets
     state = secrets.token_urlsafe(32)
     session["state"] = state
+    # If this is "add another account" (request.args.get("link")), remember
+    # we're linking under the CURRENT owner so the callback doesn't replace
+    # the active session — it just attaches the new account instead.
+    if request.args.get("link") == "1":
+        session["linking"] = True
+    else:
+        session.pop("linking", None)
     base_url = request.host_url.rstrip("/")
     redirect_uri = f"{base_url}/oauth/callback"
     session["redirect_uri"] = redirect_uri
@@ -298,6 +305,8 @@ def imap_login():
     password = data.get("password", "").strip()
     custom_server = data.get("imap_server", "").strip()
     custom_port = int(data.get("imap_port", 993))
+    link_mode = bool(data.get("link"))
+    owner_id_for_link = session.get("owner_id") if link_mode else None
 
     if not email_addr or not password:
         return jsonify({"error": "Email and password are required"}), 400
@@ -323,12 +332,23 @@ def imap_login():
         user_row = store.upsert_imap_user(app.secret_key, email_addr, name,
                                            imap_host, imap_port, password)
 
+        if link_mode:
+            if not owner_id_for_link:
+                return jsonify({"error": "You must be logged in to link an additional account"}), 401
+            store.link_account(owner_id_for_link, user_row["id"])
+            print(f"[IMAP] Linked {email_addr} under owner {owner_id_for_link}")
+            return jsonify({"success": True, "linked": True, "user": {
+                "id": user_row["id"], "email": email_addr, "name": name,
+                "picture": None, "mode": "imap",
+            }})
+
         session.clear()
         session["mode"] = "imap"
         session["user"] = {
             "id": user_row["id"], "email": email_addr, "name": name,
             "picture": None, "is_guest": False,
         }
+        session["owner_id"] = user_row["id"]
         print(f"[IMAP] Login success: {email_addr} via {imap_host} ({total} emails)")
         return jsonify({"success": True, "user": {
             "email": email_addr, "name": name, "picture": None,
@@ -374,12 +394,20 @@ def oauth_callback():
             access_token, refresh_token, expiry_iso,
         )
 
+        frontend = FRONTEND_URL.rstrip("/")
+        if session.pop("linking", False):
+            owner_id = session.get("owner_id")
+            if owner_id:
+                store.link_account(owner_id, user_row["id"])
+                print(f"[Accounts] Linked Gmail {info.get('email')} under owner {owner_id}")
+            return redirect(f"{frontend}/dashboard?linked=1")
+
         session["mode"] = "user"
         session["user"] = {
             "id": user_row["id"], "email": info.get("email"), "name": info.get("name"),
             "picture": info.get("picture"), "is_guest": False,
         }
-        frontend = FRONTEND_URL.rstrip("/")
+        session["owner_id"] = user_row["id"]
         return redirect(f"{frontend}/dashboard")
     except Exception as e:
         print(traceback.format_exc())
@@ -401,6 +429,10 @@ def microsoft_login():
     import secrets
     state = secrets.token_urlsafe(32)
     session["ms_state"] = state
+    if request.args.get("link") == "1":
+        session["linking"] = True
+    else:
+        session.pop("linking", None)
     base_url = request.host_url.rstrip("/")
     redirect_uri = f"{base_url}/oauth/microsoft/callback"
     session["ms_redirect_uri"] = redirect_uri
@@ -444,13 +476,89 @@ def microsoft_oauth_callback():
             app.secret_key, email, name, access_token, refresh_token, expiry_iso,
         )
 
+        frontend = FRONTEND_URL.rstrip("/")
+        if session.pop("linking", False):
+            owner_id = session.get("owner_id")
+            if owner_id:
+                store.link_account(owner_id, user_row["id"])
+                print(f"[Accounts] Linked Microsoft {email} under owner {owner_id}")
+            return redirect(f"{frontend}/dashboard?linked=1")
+
         session["mode"] = "outlook"
         session["user"] = {
             "id": user_row["id"], "email": email, "name": name,
             "picture": None, "is_guest": False,
         }
-        frontend = FRONTEND_URL.rstrip("/")
+        session["owner_id"] = user_row["id"]
         return redirect(f"{frontend}/dashboard")
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/accounts")
+def list_accounts():
+    """All accounts (Gmail/Outlook/IMAP) linked under the current owner,
+    plus which one is currently active in this session."""
+    owner_id = session.get("owner_id")
+    if not owner_id:
+        return jsonify({"accounts": [], "active_id": None})
+    try:
+        accounts = store.get_all_accounts_for_owner(owner_id)
+        active_id = session.get("user", {}).get("id")
+        return jsonify({"accounts": accounts, "active_id": active_id})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/accounts/switch", methods=["POST"])
+def switch_account():
+    """Switch the active account in this session to another account already
+    linked under the same owner. Does not require re-authenticating."""
+    owner_id = session.get("owner_id")
+    if not owner_id:
+        return jsonify({"error": "Not logged in"}), 401
+    data = request.json or {}
+    account_id = data.get("account_id")
+    if not account_id:
+        return jsonify({"error": "account_id is required"}), 400
+    if not store.is_account_owned_by(owner_id, account_id):
+        return jsonify({"error": "That account is not linked to you"}), 403
+    try:
+        row = store.get_user_by_id(account_id)
+        if not row:
+            return jsonify({"error": "Account not found"}), 404
+        session["user"] = {
+            "id": row["id"], "email": row["email"], "name": row.get("name"),
+            "picture": row.get("picture"), "is_guest": False,
+        }
+        session["mode"] = row.get("mode") or "imap"
+        # owner_id stays the same — switching accounts doesn't change who
+        # the underlying person is, just which mailbox is active.
+        return jsonify({"success": True, "user": session["user"], "mode": session["mode"]})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/accounts/<account_id>", methods=["DELETE"])
+def remove_linked_account(account_id):
+    """Unlink an account. Can't remove the owner account itself (that's the
+    anchor identity) or the account currently active in this session — the
+    person must switch away from it first."""
+    owner_id = session.get("owner_id")
+    if not owner_id:
+        return jsonify({"error": "Not logged in"}), 401
+    if account_id == owner_id:
+        return jsonify({"error": "Can't remove your primary account"}), 400
+    if account_id == session.get("user", {}).get("id"):
+        return jsonify({"error": "Switch to a different account before removing this one"}), 400
+    if not store.is_account_owned_by(owner_id, account_id):
+        return jsonify({"error": "That account is not linked to you"}), 403
+    try:
+        store.unlink_account(owner_id, account_id)
+        return jsonify({"success": True})
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500

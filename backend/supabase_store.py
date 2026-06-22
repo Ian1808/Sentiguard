@@ -205,6 +205,51 @@ def update_ms_access_token(secret_key, user_id, new_access_token, new_refresh_to
     supabase.table("users").update(payload).eq("id", user_id).execute()
 
 
+# ── Multi-account linking ───────────────────────────────────────────────
+def link_account(owner_id, linked_user_id):
+    """Link an additional account (linked_user_id) under the given owner.
+    No-op (via unique constraint) if already linked."""
+    if owner_id == linked_user_id:
+        return  # an account can't be linked to itself
+    try:
+        supabase.table("linked_accounts").insert({
+            "owner_id": owner_id,
+            "linked_user_id": linked_user_id,
+        }).execute()
+    except Exception as e:
+        # Unique constraint violation just means it's already linked — fine.
+        print(f"[Accounts] link_account: {e}")
+
+
+def unlink_account(owner_id, linked_user_id):
+    supabase.table("linked_accounts").delete() \
+        .eq("owner_id", owner_id).eq("linked_user_id", linked_user_id).execute()
+
+
+def get_linked_account_ids(owner_id):
+    """Returns the list of user ids linked under this owner (not including
+    the owner itself)."""
+    res = supabase.table("linked_accounts").select("linked_user_id").eq("owner_id", owner_id).execute()
+    return [row["linked_user_id"] for row in res.data]
+
+
+def get_all_accounts_for_owner(owner_id):
+    """Returns full user rows for the owner account plus everything linked
+    under it — i.e. every account this person can switch between."""
+    ids = [owner_id] + get_linked_account_ids(owner_id)
+    res = supabase.table("users").select(
+        "id, email, name, picture, mode"
+    ).in_("id", ids).execute()
+    return res.data
+
+
+def is_account_owned_by(owner_id, account_id):
+    """True if account_id IS the owner, or is linked under that owner."""
+    if account_id == owner_id:
+        return True
+    return account_id in get_linked_account_ids(owner_id)
+
+
 # ── Scan history (replaces load_user_history / save_user_history) ─────
 def append_scan_result(user_id, result: dict):
     """Insert one scan result. Mirrors old append_scan_result's de-dupe-by-email_id

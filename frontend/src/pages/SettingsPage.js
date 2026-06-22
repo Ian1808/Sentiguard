@@ -1,5 +1,7 @@
-import React from 'react';
-import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
+import { API } from '../utils/api';
+import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield, Plus, RefreshCw, X, Loader } from 'lucide-react';
 
 export const DEFAULT_SETTINGS = {
   pollIntervalMs: 45000,
@@ -49,8 +51,82 @@ function Toggle({ checked, onChange }) {
 export default function SettingsPage({ settings, onChange, user, mode, onClearCache, onClearHistory, historyCount }) {
   const modeLabel = { user: 'Gmail (OAuth)', outlook: 'Microsoft (OAuth)', imap: 'IMAP', guest: 'Guest' }[mode] || mode;
   const ModeIcon = mode === 'imap' ? Server : Mail;
+  const ICON_FOR_MODE = { user: Mail, outlook: Mail, imap: Server };
 
   const update = (patch) => onChange({ ...settings, ...patch });
+
+  // ── Linked accounts ───────────────────────────────────────────
+  const [accounts, setAccounts] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [switching, setSwitching] = useState(null); // account id being switched to
+  const [removing, setRemoving] = useState(null);
+  const [imapLinkOpen, setImapLinkOpen] = useState(false);
+  const [imapEmail, setImapEmail] = useState('');
+  const [imapPassword, setImapPassword] = useState('');
+  const [imapError, setImapError] = useState('');
+  const [imapBusy, setImapBusy] = useState(false);
+
+  const loadAccounts = useCallback(async () => {
+    setAccountsLoading(true);
+    try {
+      const r = await axios.get(`${API}/accounts`);
+      setAccounts(r.data.accounts || []);
+      setActiveId(r.data.active_id || null);
+    } catch (e) { console.error(e); }
+    finally { setAccountsLoading(false); }
+  }, []);
+
+  useEffect(() => { if (mode !== 'guest') loadAccounts(); }, [loadAccounts, mode]);
+
+  const handleAddGmail = async () => {
+    const r = await axios.get(`${API}/auth/login?link=1`);
+    window.location.href = r.data.auth_url;
+  };
+  const handleAddOutlook = async () => {
+    try {
+      const r = await axios.get(`${API}/auth/microsoft/login?link=1`);
+      window.location.href = r.data.auth_url;
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not start Microsoft sign-in.');
+    }
+  };
+  const handleAddImap = async (e) => {
+    e.preventDefault();
+    setImapError(''); setImapBusy(true);
+    try {
+      await axios.post(`${API}/auth/imap`, { email: imapEmail, password: imapPassword, link: true });
+      setImapLinkOpen(false); setImapEmail(''); setImapPassword('');
+      loadAccounts();
+    } catch (e) {
+      setImapError(e.response?.data?.error || 'Could not link this account.');
+    } finally { setImapBusy(false); }
+  };
+
+  const handleSwitch = async (accountId) => {
+    setSwitching(accountId);
+    try {
+      await axios.post(`${API}/accounts/switch`, { account_id: accountId });
+      // Full reload so every part of the app (inbox cache, polling, mode
+      // flags) starts fresh for the newly-active account, rather than
+      // trying to live-patch a dozen pieces of state mid-session.
+      window.location.reload();
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not switch accounts.');
+      setSwitching(null);
+    }
+  };
+
+  const handleRemove = async (accountId) => {
+    if (!window.confirm('Remove this linked account? You can add it again later.')) return;
+    setRemoving(accountId);
+    try {
+      await axios.delete(`${API}/accounts/${accountId}`);
+      loadAccounts();
+    } catch (e) {
+      alert(e.response?.data?.error || 'Could not remove this account.');
+    } finally { setRemoving(null); }
+  };
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', width: '100%' }}>
@@ -61,15 +137,94 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
           Preferences are saved on this device for your account.
         </p>
 
-        {/* Account */}
-        <div className="card" style={{ marginBottom: 18 }}>
-          <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>Account</h2>
-          <Row icon={<User size={15} />} title={user?.name || 'Account'} desc={user?.email}>
-            <span className="badge badge-accent" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <ModeIcon size={11} /> {modeLabel}
-            </span>
-          </Row>
-        </div>
+        {/* Linked Accounts */}
+        {mode !== 'guest' && (
+          <div className="card" style={{ marginBottom: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+              <h2 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)' }}>Linked Accounts</h2>
+              <button onClick={loadAccounts} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}>
+                <RefreshCw size={13} />
+              </button>
+            </div>
+            <p style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10, lineHeight: 1.5 }}>
+              Manage and switch between multiple mailboxes without logging out.
+            </p>
+
+            {accountsLoading ? (
+              <div style={{ padding: '16px 0', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <Loader size={16} style={{ animation: 'spin 1s linear infinite' }} />
+              </div>
+            ) : (
+              accounts.map(acc => {
+                const isActive = acc.id === activeId;
+                const AccIcon = ICON_FOR_MODE[acc.mode] || Mail;
+                return (
+                  <Row key={acc.id} icon={<AccIcon size={15} />} title={acc.name || acc.email}
+                    desc={`${acc.email}${isActive ? ' · Active now' : ''}`}>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {!isActive && (
+                        <button className="btn btn-secondary" style={{ fontSize: 11 }}
+                          disabled={switching === acc.id} onClick={() => handleSwitch(acc.id)}>
+                          {switching === acc.id ? 'Switching…' : 'Switch to'}
+                        </button>
+                      )}
+                      {!isActive && (
+                        <button onClick={() => handleRemove(acc.id)} disabled={removing === acc.id}
+                          style={{ background: 'none', border: '1px solid var(--bg-border)', borderRadius: 6, padding: '0 8px', cursor: 'pointer', color: 'var(--text-muted)' }}
+                          title="Remove this account">
+                          <X size={13} />
+                        </button>
+                      )}
+                      {isActive && <span className="badge badge-accent">Active</span>}
+                    </div>
+                  </Row>
+                );
+              })
+            )}
+
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={handleAddGmail}>
+                <Plus size={12} /> Add Gmail
+              </button>
+              <button className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={handleAddOutlook}>
+                <Plus size={12} /> Add Outlook
+              </button>
+              <button className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={() => setImapLinkOpen(v => !v)}>
+                <Plus size={12} /> Add IMAP account
+              </button>
+            </div>
+
+            {imapLinkOpen && (
+              <form onSubmit={handleAddImap} style={{ marginTop: 12, padding: 12, background: 'var(--bg-base)', borderRadius: 8, border: '1px solid var(--bg-border)' }}>
+                <input value={imapEmail} onChange={e => setImapEmail(e.target.value)} placeholder="Email address"
+                  style={{ marginBottom: 8, fontSize: 12 }} required />
+                <input value={imapPassword} onChange={e => setImapPassword(e.target.value)} type="password" placeholder="Password / app password"
+                  style={{ marginBottom: 8, fontSize: 12 }} required />
+                {imapError && <div style={{ fontSize: 11, color: 'var(--red)', marginBottom: 8 }}>{imapError}</div>}
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="submit" className="btn btn-primary" style={{ fontSize: 11.5, flex: 1, justifyContent: 'center' }} disabled={imapBusy}>
+                    {imapBusy ? 'Linking…' : 'Link account'}
+                  </button>
+                  <button type="button" className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={() => setImapLinkOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* Account (guest mode, or as a fallback) */}
+        {mode === 'guest' && (
+          <div className="card" style={{ marginBottom: 18 }}>
+            <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>Account</h2>
+            <Row icon={<User size={15} />} title={user?.name || 'Account'} desc={user?.email}>
+              <span className="badge badge-accent" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <ModeIcon size={11} /> {modeLabel}
+              </span>
+            </Row>
+          </div>
+        )}
 
         {/* New email checking */}
         <div className="card" style={{ marginBottom: 18 }}>

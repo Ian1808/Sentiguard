@@ -154,6 +154,10 @@ export default function Dashboard({ user, setUser, mode }) {
     }
     fetchAllIds('', { silent: hadCache });
     loadHistory();
+    if (new URLSearchParams(window.location.search).get('linked') === '1') {
+      showToast('Account linked! Switch to it anytime in Settings.');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, [mode]);
   // Close sidebar when switching to mobile
   useEffect(() => { if (isMobile) setSidebarOpen(false); }, [isMobile]);

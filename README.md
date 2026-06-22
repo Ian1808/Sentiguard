@@ -120,6 +120,12 @@ npm start
 ## Notes / things to double check before going live
 
 - **Cookie domain**: Railway/Render and Vercel are different domains, so this relies on third-party cookies (`SameSite=None; Secure`) working in the browser. Most browsers still allow this for a direct user-initiated flow, but Safari/Firefox are tightening third-party cookie rules over time. If you hit login issues, the longer-term fix is switching to a JWT-in-localStorage or Supabase Auth session model instead of Flask cookies — happy to do that next if it becomes a problem.
+## v2.1: Multi-account support
+
+This version adds the ability to link multiple Gmail/Outlook/IMAP accounts under one person and switch between them from Settings, without logging out.
+
+**If you're upgrading an already-deployed database**, run `supabase/migration_add_multi_account.sql` in the SQL Editor — adds the `linked_accounts` table without touching existing data. No new env vars or other deploy steps needed; this is otherwise a normal frontend+backend push.
+
 ## Security notes
 
 - **Encryption:** Google/Microsoft/IMAP credentials are encrypted at rest using AES-128-CBC (see `backend/supabase_store.py`) before being stored in Supabase. Each value gets a fresh random IV. If you're upgrading from an earlier version of this codebase that used the old XOR scheme, existing stored tokens won't decrypt under the new scheme — affected users just need to log in again, which re-encrypts automatically. No data migration needed.
