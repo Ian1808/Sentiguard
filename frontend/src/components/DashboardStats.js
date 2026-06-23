@@ -9,6 +9,7 @@ import {
   Trash2, Settings, GripVertical, Eye, EyeOff, X,
   ChevronUp, ChevronDown, ArrowUpDown,
 } from 'lucide-react';
+import DigestCard from './DigestCard';
 
 const RISK_COLORS = { HIGH:'#f87171', MEDIUM:'#fbbf24', LOW:'#4ade80' };
 
@@ -185,6 +186,7 @@ function CustomisePanel({ widgets, setWidgets, onClose }) {
 }
 
 const DEFAULT_WIDGETS = [
+  { id:'digest',  label:'Weekly Digest',     visible:true },
   { id:'stats',   label:'Summary Stats',     visible:true },
   { id:'ml',      label:'ML Model Info',     visible:true },
   { id:'trend',   label:'Threat Trend',      visible:true },
@@ -222,9 +224,20 @@ export default function DashboardStats({ scanHistory, onDeleteItems }) {
   const [selecting,  setSelecting]  = useState(false);      // selection mode on/off
   const [displayCount, setDisplayCount] = useState(20);
 
-  // Persist widget layout
+  // Persist widget layout — also migrates older saved layouts that
+  // predate a widget being added (e.g. 'digest'), so it shows up for
+  // existing users too instead of silently never appearing until they
+  // hit "Reset to default".
   React.useEffect(() => {
-    try { const s=localStorage.getItem('sg_widgets'); if(s) setWidgets(JSON.parse(s)); } catch {}
+    try {
+      const s = localStorage.getItem('sg_widgets');
+      if (s) {
+        const saved = JSON.parse(s);
+        const savedIds = new Set(saved.map(w => w.id));
+        const missing = DEFAULT_WIDGETS.filter(w => !savedIds.has(w.id));
+        setWidgets(missing.length ? [...missing, ...saved] : saved);
+      }
+    } catch {}
   }, []);
   React.useEffect(() => {
     try { localStorage.setItem('sg_widgets', JSON.stringify(widgets)); } catch {}
@@ -312,6 +325,8 @@ export default function DashboardStats({ scanHistory, onDeleteItems }) {
   const renderWidget = (w) => {
     if (!w.visible) return null;
     switch(w.id) {
+
+      case 'digest': return <DigestCard key="digest" />;
 
       // ── Fix 2: Stats — proper desktop layout, no wasted space ──
       case 'stats': return (
