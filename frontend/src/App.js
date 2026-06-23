@@ -10,19 +10,6 @@ import { LanguageProvider } from './i18n/LanguageContext';
 
 axios.defaults.withCredentials = true;
 
-// If any request comes back blocked (account blocked mid-session, not just
-// at login), force a full reload — App's mount effect will then pick up
-// the blocked state fresh from /auth/user and show BlockedScreen.
-axios.interceptors.response.use(
-  res => res,
-  err => {
-    if (err.response?.status === 403 && err.response?.data?.error === 'blocked') {
-      window.location.reload();
-    }
-    return Promise.reject(err);
-  }
-);
-
 export default function App() {
   const [user,    setUser]    = useState(null);
   const [mode,    setMode]    = useState(null);
@@ -45,6 +32,32 @@ export default function App() {
         .catch(() => {})
         .finally(() => setLoading(false))
     );
+  }, []);
+
+  // If account gets blocked mid-session (not just at login), any
+  // subsequent request — inbox polling, dashboard widgets, admin
+  // panels, etc. — comes back 403 "blocked". Previously this forced a
+  // full page reload to re-fetch state, but if several requests were
+  // already in flight when the block happened, EACH one independently
+  // triggered its own reload — interrupting each other and making the
+  // page appear stuck in a reload loop. Fixed by updating state
+  // directly instead of reloading, with a guard so only the first of
+  // any simultaneous 403s does the (single) follow-up fetch.
+  useEffect(() => {
+    let handledBlock = false;
+    const interceptorId = axios.interceptors.response.use(
+      res => res,
+      err => {
+        if (!handledBlock && err.response?.status === 403 && err.response?.data?.error === 'blocked') {
+          handledBlock = true;
+          axios.get(`${API}/auth/user`)
+            .then(r => setBlocked(r.data.is_blocked ? (r.data.blocked_reason || '') : ''))
+            .catch(() => setBlocked(''));
+        }
+        return Promise.reject(err);
+      }
+    );
+    return () => axios.interceptors.response.eject(interceptorId);
   }, []);
 
   const handleSetUser = (u) => {

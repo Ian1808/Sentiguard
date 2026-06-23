@@ -255,12 +255,30 @@ def is_account_owned_by(owner_id, account_id):
 # Postgres-side GROUP BY (which PostgREST/supabase-py doesn't expose
 # simply) — fine at FYP/small-deployment scale; revisit with a real SQL
 # view or RPC function if the row counts ever get large.
-def get_admin_overview():
+def _fetch_all_scan_rows():
+    """Single full fetch of scan_history, shared across get_admin_overview,
+    get_admin_scan_trend, and get_most_targeted_accounts — these used to
+    each independently fetch the ENTIRE table (3x the same full table
+    scan on every /admin/stats load). This is what was actually making
+    the admin dashboard slow to load; fetching once and passing the
+    rows around cuts that to 1 fetch.
+
+    Still a flat full-table fetch (not yet pushed into SQL aggregation),
+    which is fine at current scale but won't scale indefinitely — a
+    proper fix down the line would move this into a Postgres view/RPC
+    that aggregates server-side instead of pulling every row over the
+    network. Noting this as a known ceiling, not solving it from scratch
+    here."""
+    res = supabase.table("scan_history").select("user_id, result, created_at").execute()
+    return res.data or []
+
+
+def get_admin_overview(scans=None):
     users_res = supabase.table("users").select("id, email, mode, is_guest, created_at").execute()
     users = users_res.data or []
 
-    scans_res = supabase.table("scan_history").select("result, created_at").execute()
-    scans = scans_res.data or []
+    if scans is None:
+        scans = _fetch_all_scan_rows()
 
     mode_counts = {}
     for u in users:
@@ -309,13 +327,23 @@ def get_recent_users(limit=25):
     ).order("created_at", desc=True).limit(limit).execute()
     users = res.data or []
 
-    # Attach a scan count per user (small N expected — fine to do per-row)
-    for u in users:
+    # Previously: one separate scan_history query PER user (up to 200
+    # round-trips when searching) — the single biggest contributor to a
+    # slow admin dashboard load. Now: one query for all their scan rows,
+    # counted in Python.
+    if users:
+        ids = [u["id"] for u in users]
         try:
-            count_res = supabase.table("scan_history").select("id", count="exact").eq("user_id", u["id"]).execute()
-            u["scan_count"] = count_res.count or 0
+            counts_res = supabase.table("scan_history").select("user_id").in_("user_id", ids).execute()
+            counts = {}
+            for row in (counts_res.data or []):
+                uid = row.get("user_id")
+                counts[uid] = counts.get(uid, 0) + 1
+            for u in users:
+                u["scan_count"] = counts.get(u["id"], 0)
         except Exception:
-            u["scan_count"] = None
+            for u in users:
+                u["scan_count"] = None
     return users
 
 
@@ -355,12 +383,11 @@ def get_admin_export_data():
     return rows
 
 
-def get_admin_scan_trend(days=30):
+def get_admin_scan_trend(days=30, scans=None):
     """Daily scan counts across ALL users for the last N days — for an
     admin-wide trend chart, distinct from the per-user one already on the
     regular dashboard."""
-    res = supabase.table("scan_history").select("created_at, result").execute()
-    rows = res.data or []
+    rows = scans if scans is not None else _fetch_all_scan_rows()
     now = datetime.now(timezone.utc)
     buckets = {}
     for i in range(days):
@@ -381,15 +408,14 @@ def get_admin_scan_trend(days=30):
     return list(buckets.values())
 
 
-def get_most_targeted_accounts(limit=10):
+def get_most_targeted_accounts(limit=10, scans=None):
     """How many HIGH-risk emails each of OUR accounts has received —
     NOT the external sender addresses. Showing raw scam-sender addresses
     in an admin view would leak metadata about what's actually arriving
     in a specific user's inbox; this stays at 'which of our accounts is
     most targeted', which the admin can already see in the users list
     anyway, without exposing the content/correspondents of anyone's mail."""
-    scans_res = supabase.table("scan_history").select("user_id, result").execute()
-    scans = scans_res.data or []
+    scans = scans if scans is not None else _fetch_all_scan_rows()
     counts = {}
     for s in scans:
         result = s.get("result") or {}

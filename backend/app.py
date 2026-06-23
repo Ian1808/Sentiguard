@@ -864,16 +864,21 @@ def admin_stats():
         days = int(request.args.get("days", 30))
         days = days if days in (7, 14, 30, 90, 180, 365) else 30
 
-        overview = store.get_admin_overview()
+        # Fetch scan_history ONCE and reuse for all three — this used to
+        # be 3 separate full-table fetches (overview, trend, most-targeted
+        # each independently re-querying everything), the main cause of a
+        # slow admin dashboard load.
+        all_scans = store._fetch_all_scan_rows()
+        overview = store.get_admin_overview(scans=all_scans)
         overview["model"] = {
             "ensemble_accuracy": ml_predictor.MODEL_INFO.get("ensemble_acc"),
             "trained_at": ml_predictor.MODEL_INFO.get("trained_at"),
         }
-        overview["scan_trend"] = store.get_admin_scan_trend(days=days)
+        overview["scan_trend"] = store.get_admin_scan_trend(days=days, scans=all_scans)
         overview["scan_trend_days"] = days
         # Privacy: shows which of OUR accounts is most targeted, never the
         # actual scam sender addresses — see get_most_targeted_accounts().
-        overview["most_targeted_accounts"] = store.get_most_targeted_accounts(limit=10)
+        overview["most_targeted_accounts"] = store.get_most_targeted_accounts(limit=10, scans=all_scans)
         uptime_seconds = (datetime.now(timezone.utc) - APP_START_TIME).total_seconds()
         overview["system"] = {
             "uptime_seconds": int(uptime_seconds),

@@ -26,7 +26,7 @@ const RANGE_OPTIONS = [
 
 function StatCard({ icon, label, value, sub, color }) {
   return (
-    <div className="card" style={{ flex: '1 1 160px' }}>
+    <div className="card" style={{ flex: '1 1 160px', minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <div style={{ color: color || 'var(--accent-light)' }}>{icon}</div>
         <span className="section-label">{label}</span>
@@ -363,7 +363,7 @@ export default function AdminDashboard() {
 
         {/* Charts */}
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 22 }}>
-          <div className="card" style={{ flex: '1 1 300px' }}>
+          <div className="card" style={{ flex: '1 1 300px', minWidth: 0 }}>
             <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 10 }}>Risk Distribution (All Users)</h3>
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
@@ -377,7 +377,7 @@ export default function AdminDashboard() {
             </ResponsiveContainer>
           </div>
 
-          <div className="card" style={{ flex: '1 1 300px' }}>
+          <div className="card" style={{ flex: '1 1 300px', minWidth: 0 }}>
             <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 10 }}>Users by Login Method</h3>
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={modeData}>
