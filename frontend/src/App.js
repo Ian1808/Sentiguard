@@ -5,7 +5,7 @@ import Dashboard from './pages/Dashboard';
 import GuestDash from './pages/GuestDash';
 import BlockedScreen from './components/BlockedScreen';
 import axios from 'axios';
-import { API } from './utils/api';
+import { API, ensureCsrfToken, setCsrfToken } from './utils/api';
 
 axios.defaults.withCredentials = true;
 
@@ -30,17 +30,20 @@ export default function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    axios.get(`${API}/auth/user`)
-      .then(r => {
-        if (r.data.logged_in) {
-          setUser(r.data.user);
-          setMode(r.data.mode);
-          setIsAdmin(!!r.data.is_admin);
-          setBlocked(r.data.is_blocked ? (r.data.blocked_reason || '') : null);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    ensureCsrfToken().then(() =>
+      axios.get(`${API}/auth/user`)
+        .then(r => {
+          setCsrfToken(r.data.csrf_token);
+          if (r.data.logged_in) {
+            setUser(r.data.user);
+            setMode(r.data.mode);
+            setIsAdmin(!!r.data.is_admin);
+            setBlocked(r.data.is_blocked ? (r.data.blocked_reason || '') : null);
+          }
+        })
+        .catch(() => {})
+        .finally(() => setLoading(false))
+    );
   }, []);
 
   const handleSetUser = (u) => {
@@ -48,6 +51,7 @@ export default function App() {
     // Mode is tracked via session, reload to sync
     if (u) {
       axios.get(`${API}/auth/user`).then(r => {
+        setCsrfToken(r.data.csrf_token);
         if (r.data.logged_in) {
           setMode(r.data.mode);
           setIsAdmin(!!r.data.is_admin);

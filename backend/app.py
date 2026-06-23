@@ -105,18 +105,36 @@ def enforce_csrf():
 
 @app.after_request
 def set_csrf_cookie(response):
-    # Issue/refresh a session-bound CSRF token on every response so the
-    # very first page load already has one available before any POST
-    # happens (e.g. before guest/IMAP login, which create the session).
+    # Issue/refresh a session-bound CSRF token on every response. NOTE:
+    # this cookie is NOT how the frontend actually obtains the token in
+    # production — see /auth/csrf-token below. Frontend (Vercel) and
+    # backend (Render) are on different domains, so a cookie set here
+    # lives under the Render domain and is invisible to
+    # document.cookie on the Vercel page (cross-domain cookies aren't
+    # readable by JS on a different origin, regardless of SameSite).
+    # This cookie is kept only as a harmless no-op for local dev where
+    # frontend/backend share localhost; the real token handoff is via
+    # the JSON body of /auth/csrf-token and /auth/user.
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(32)
     response.set_cookie(
         CSRF_COOKIE_NAME, session["csrf_token"],
         secure=IS_PROD, samesite="None" if IS_PROD else "Lax",
-        httponly=False,  # must be JS-readable for the double-submit pattern to work
+        httponly=False,
         max_age=60 * 60 * 24 * 7,
     )
     return response
+
+
+@app.route("/auth/csrf-token")
+def get_csrf_token():
+    # GET, so exempt from enforce_csrf by method — this is how the
+    # frontend actually retrieves its CSRF token (via JSON body, which
+    # JS can always read regardless of cross-domain cookie restrictions).
+    # Call this once on app load, before any state-changing request.
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return jsonify({"csrf_token": session["csrf_token"]})
 
 # Microsoft OAuth (Outlook/Hotmail/Live) — optional, only required if you
 # want Outlook support. If unset, the /auth/microsoft/* routes return a
@@ -496,7 +514,9 @@ def oauth_callback():
 @app.route("/auth/user")
 def get_user():
     if "user" not in session:
-        return jsonify({"logged_in": False})
+        if "csrf_token" not in session:
+            session["csrf_token"] = secrets.token_urlsafe(32)
+        return jsonify({"logged_in": False, "csrf_token": session["csrf_token"]})
     blocked = False
     blocked_reason = None
     user_id = session["user"].get("id")
@@ -507,9 +527,12 @@ def get_user():
             blocked_reason = row.get("blocked_reason") if row else None
         except Exception:
             pass
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
     return jsonify({"logged_in": True, "user": session["user"],
                     "mode": session.get("mode", "guest"), "is_admin": is_admin(),
-                    "is_blocked": blocked, "blocked_reason": blocked_reason})
+                    "is_blocked": blocked, "blocked_reason": blocked_reason,
+                    "csrf_token": session["csrf_token"]})
 
 
 @app.route("/auth/microsoft/login")

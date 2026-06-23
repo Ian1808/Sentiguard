@@ -17,23 +17,38 @@ const API = process.env.REACT_APP_API_URL || "http://localhost:5000";
 // won't be sent unless every request explicitly opts in.
 axios.defaults.withCredentials = true;
 
-// CSRF protection (double-submit cookie pattern): the backend sets a
-// JS-readable `csrf_token` cookie; we read it ourselves and attach it as
-// a header on every request. (axios's built-in xsrfCookieName/
-// xsrfHeaderName/withXSRFToken config turned out unreliable for this
-// specific cross-origin Vercel<->Render setup in practice — this manual
-// interceptor is deterministic and doesn't depend on axios's internal
-// same-origin detection working a particular way.)
-function getCookie(name) {
-  const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
-  return match ? decodeURIComponent(match[1]) : null;
+// CSRF protection (double-submit pattern): the backend issues a
+// session-bound token. We CANNOT read it via document.cookie — the
+// frontend (Vercel) and backend (Render) are on different domains, and
+// a cookie set by a cross-origin response is stored under THAT domain,
+// not under the page's own origin. document.cookie only ever exposes
+// cookies belonging to the current document's domain, so the old
+// "read the csrf cookie ourselves" approach silently returned null on
+// every request once frontend/backend were split onto separate
+// domains — which is why CSRF-protected requests were failing.
+//
+// Fix: the backend hands us the token directly in a JSON response body
+// (GET /auth/csrf-token, and also echoed in /auth/user). We hold it in
+// memory and attach it ourselves as a header on every request.
+let csrfToken = null;
+
+export function setCsrfToken(token) {
+  if (token) csrfToken = token;
+}
+
+export async function ensureCsrfToken() {
+  if (csrfToken) return csrfToken;
+  try {
+    const r = await axios.get(`${API}/auth/csrf-token`);
+    csrfToken = r.data.csrf_token;
+  } catch (_) { /* swallowed — interceptor just won't attach a header yet */ }
+  return csrfToken;
 }
 
 axios.interceptors.request.use(config => {
-  const token = getCookie("csrf_token");
-  if (token) {
+  if (csrfToken) {
     config.headers = config.headers || {};
-    config.headers["X-CSRF-Token"] = token;
+    config.headers["X-CSRF-Token"] = csrfToken;
   }
   return config;
 });
