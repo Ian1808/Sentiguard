@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { API } from '../utils/api';
-import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield, Plus, RefreshCw, X, Loader } from 'lucide-react';
+import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield, Plus, RefreshCw, X, Loader, Sun, Moon } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 
 export const DEFAULT_SETTINGS = {
   pollIntervalMs: 45000,
   notificationsEnabled: true,
   defaultPageSize: 50,
+  theme: 'dark',
 };
 
 export const POLL_OPTIONS = [
@@ -266,6 +267,31 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
           <Row icon={<Bell size={15} />} title="New email notifications"
             desc="Show a toast and highlight new emails when they arrive automatically.">
             <Toggle checked={settings.notificationsEnabled} onChange={v => update({ notificationsEnabled: v })} />
+          </Row>
+        </div>
+
+        {/* Appearance */}
+        <div className="card" style={{ marginBottom: 18 }}>
+          <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>Appearance</h2>
+          <Row icon={<Sun size={15} />} title="Theme"
+            desc="Switch between dark and light mode for the app.">
+            <div style={{ display: 'flex', gap: 6 }}>
+              {[
+                { id: 'dark', label: 'Dark', icon: <Moon size={12} /> },
+                { id: 'light', label: 'Light', icon: <Sun size={12} /> },
+              ].map(t => (
+                <button key={t.id} onClick={() => update({ theme: t.id })}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600,
+                    padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
+                    border: settings.theme === t.id ? '1px solid var(--accent)' : '1px solid var(--bg-border)',
+                    background: settings.theme === t.id ? 'var(--accent-glow)' : 'var(--bg-elevated)',
+                    color: settings.theme === t.id ? 'var(--accent-light)' : 'var(--text-secondary)',
+                  }}>
+                  {t.icon} {t.label}
+                </button>
+              ))}
+            </div>
           </Row>
         </div>
 

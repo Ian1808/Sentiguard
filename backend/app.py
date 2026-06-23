@@ -6,7 +6,7 @@ from google.auth.transport.requests import Request as GoogleAuthRequest
 from ml_predictor import predict_email, retrain_with_sample
 import ml_predictor
 import supabase_store as store
-import requests, base64, re, os, traceback, imaplib, email as emaillib
+import requests, base64, re, os, traceback, imaplib, email as emaillib, secrets
 from email.header import decode_header
 from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -77,6 +77,46 @@ def enforce_account_block():
             }), 403
     except Exception:
         pass  # fail open on a transient DB error — don't lock everyone out over a blip
+
+
+# ── CSRF protection ──────────────────────────────────────────────────
+# Double-submit-cookie pattern: a token lives in the (httponly) session AND
+# in a separate, JS-readable cookie. The frontend echoes that cookie value
+# back as a header on state-changing requests (axios does this
+# automatically once configured — see frontend/src/utils/api.js). A
+# malicious site can trigger a cross-site request using the victim's
+# session cookie, but it can't READ the csrf cookie to also send the
+# matching header, so the request gets rejected here.
+CSRF_COOKIE_NAME = "csrf_token"
+CSRF_HEADER_NAME = "X-CSRF-Token"
+_CSRF_EXEMPT_METHODS = {"GET", "HEAD", "OPTIONS"}
+# OAuth callbacks are GETs anyway (exempt by method), and already carry
+# their own CSRF protection via the OAuth `state` parameter.
+
+@app.before_request
+def enforce_csrf():
+    if request.method in _CSRF_EXEMPT_METHODS:
+        return
+    token = session.get("csrf_token")
+    header_token = request.headers.get(CSRF_HEADER_NAME)
+    if not token or not header_token or not secrets.compare_digest(token, header_token):
+        return jsonify({"error": "csrf_failed", "message": "Request validation failed — please refresh and try again."}), 403
+
+
+@app.after_request
+def set_csrf_cookie(response):
+    # Issue/refresh a session-bound CSRF token on every response so the
+    # very first page load already has one available before any POST
+    # happens (e.g. before guest/IMAP login, which create the session).
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    response.set_cookie(
+        CSRF_COOKIE_NAME, session["csrf_token"],
+        secure=IS_PROD, samesite="None" if IS_PROD else "Lax",
+        httponly=False,  # must be JS-readable for the double-submit pattern to work
+        max_age=60 * 60 * 24 * 7,
+    )
+    return response
 
 # Microsoft OAuth (Outlook/Hotmail/Live) — optional, only required if you
 # want Outlook support. If unset, the /auth/microsoft/* routes return a

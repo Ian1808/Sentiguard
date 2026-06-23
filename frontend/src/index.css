@@ -32,6 +32,37 @@
   --font-display: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
+/* ── Light theme ── toggled via <html data-theme="light"> from Settings.
+   Component code never needs to change — everything already references
+   these CSS variables rather than hardcoded colors. Accent/red/yellow/green
+   stay close to the dark values since they already have enough contrast
+   against a light background; only the backgrounds/text/borders flip. */
+[data-theme="light"] {
+  --bg-base:       #f8fafc;
+  --bg-surface:    #ffffff;
+  --bg-elevated:   #f1f5f9;
+  --bg-border:     #e2e8f0;
+  --bg-hover:      #e8edf3;
+
+  --accent:        #4f46e5;
+  --accent-light:  #4338ca;
+  --accent-glow:   rgba(79,70,229,0.08);
+  --accent-border: rgba(79,70,229,0.25);
+
+  --text-primary:   #0f172a;
+  --text-secondary: #475569;
+  --text-muted:     #94a3b8;
+
+  --red:    #dc2626;
+  --yellow: #d97706;
+  --green:  #16a34a;
+}
+[data-theme="light"] body {
+  -webkit-font-smoothing: subpixel-antialiased;
+}
+[data-theme="light"] ::-webkit-scrollbar-thumb { background: #cbd5e1; }
+[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {

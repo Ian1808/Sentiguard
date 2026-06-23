@@ -17,4 +17,15 @@ const API = process.env.REACT_APP_API_URL || "http://localhost:5000";
 // won't be sent unless every request explicitly opts in.
 axios.defaults.withCredentials = true;
 
+// CSRF protection (double-submit cookie pattern): the backend sets a
+// JS-readable `csrf_token` cookie, and axios automatically echoes it back
+// as the `X-CSRF-Token` header on every state-changing request once these
+// two options are configured. axios 1.6+ disabled this by default for
+// cross-origin requests (a real security hardening for third-party sites),
+// but ours is a legitimate first-party cross-origin pair (Vercel frontend,
+// Render backend) — withXSRFToken explicitly opts back in for that case.
+axios.defaults.xsrfCookieName = "csrf_token";
+axios.defaults.xsrfHeaderName = "X-CSRF-Token";
+axios.defaults.withXSRFToken = true;
+
 export { API };

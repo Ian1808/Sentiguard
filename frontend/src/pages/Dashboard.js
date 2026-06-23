@@ -66,6 +66,11 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
       try { localStorage.setItem(settingsKey, JSON.stringify(next)); } catch (_) { /* ignore */ }
     }
   };
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme || 'dark');
+    return () => document.documentElement.setAttribute('data-theme', 'dark');
+  }, [settings.theme]);
   const clearInboxCache = () => {
     if (cacheKey) { try { localStorage.removeItem(cacheKey); } catch (_) {} }
     showToast('Cached inbox cleared');
