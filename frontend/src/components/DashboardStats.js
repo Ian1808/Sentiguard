@@ -10,6 +10,7 @@ import {
   ChevronUp, ChevronDown, ArrowUpDown,
 } from 'lucide-react';
 import DigestCard from './DigestCard';
+import { useLanguage } from '../i18n/LanguageContext';
 
 const RISK_COLORS = { HIGH:'#f87171', MEDIUM:'#fbbf24', LOW:'#4ade80' };
 
@@ -214,6 +215,7 @@ function SortBtn({ col, current, dir, onClick }) {
 }
 
 export default function DashboardStats({ scanHistory, onDeleteItems }) {
+  const { t } = useLanguage();
   const [widgets,    setWidgets]    = useState(DEFAULT_WIDGETS);
   const [showCustom, setShowCustom] = useState(false);
   const [modalScan,  setModalScan]  = useState(null);
@@ -697,11 +699,11 @@ export default function DashboardStats({ scanHistory, onDeleteItems }) {
     <div style={{ flex:1, overflowY:'auto', padding:'clamp(12px,3vw,22px)', position:'relative' }}>
       {/* Header */}
       <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
-        <h2 style={{ fontSize:17, fontWeight:700, color:'var(--text-primary)' }}>Security Dashboard</h2>
+        <h2 style={{ fontSize:17, fontWeight:700, color:'var(--text-primary)' }}>{t('security_dashboard')}</h2>
         <div style={{ display:'flex', gap:8 }}>
           <button className="btn btn-secondary" onClick={() => setShowCustom(true)}
             style={{ fontSize:12, padding:'6px 12px', color:'var(--accent-light)' }}>
-            <Settings size={13}/> Customise
+            <Settings size={13}/> {t('customise')}
           </button>
         </div>
       </div>

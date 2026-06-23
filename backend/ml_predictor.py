@@ -263,7 +263,7 @@ def detect_red_flags(subject: str, sender: str, body: str):
     return flags, deduped_terms
 
 
-def detect_safe_indicators(subject: str, sender: str, body: str) -> list:
+def detect_safe_indicators(subject: str, sender: str, body: str, url_scan_results: list = None) -> list:
     safe = []
     sender_lower = sender.lower()
     # TRUSTED_SENDER_DOMS loaded from ml/data/keywords.json
@@ -281,6 +281,13 @@ def detect_safe_indicators(subject: str, sender: str, body: str) -> list:
     # SENSITIVE_PHRASES loaded from ml/data/keywords.json
     if not any(s in text for s in SENSITIVE_PHRASES):
         safe.append("Does not request sensitive personal information")
+
+    # VirusTotal-confirmed clean links — only claim this if links were
+    # actually checked; an email with zero links shouldn't get credit
+    # for "clean" links it never had.
+    checked = [r for r in (url_scan_results or []) if r.get("status") == "checked"]
+    if checked and all(r.get("malicious", 0) == 0 and r.get("suspicious", 0) == 0 for r in checked):
+        safe.append(f"All {len(checked)} link(s) checked clean by VirusTotal")
 
     return safe
 
@@ -445,7 +452,7 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
         category = "Suspicious"
 
     red_flags, highlight_terms = detect_red_flags(subject, sender, body)
-    safe_indicators = detect_safe_indicators(subject, sender, body)
+    safe_indicators = detect_safe_indicators(subject, sender, body, url_scan_results)
 
     # If the model's overall verdict is "Legitimate", don't show keyword-based
     # red flags like "credential phishing language detected" — that directly
@@ -455,6 +462,15 @@ def predict_email(subject: str, sender: str, body: str, url_scan_results: list) 
     if category == "Legitimate":
         red_flags = []
         highlight_terms = []
+
+    # Same logic in reverse: a HIGH-risk email showing "safe signals" like
+    # "contains personalised greeting" right next to its red flags is
+    # confusing and undermines the warning — phishing emails routinely use
+    # a friendly greeting and clean-looking links specifically to seem
+    # legitimate, so those signals carry no weight once the model has
+    # already concluded this is dangerous.
+    if risk_level == "HIGH":
+        safe_indicators = []
 
     if risk_level == "HIGH":
         verdict = f"This email shows strong indicators of {category.lower()} with a risk score of {risk_score}/100."

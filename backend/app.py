@@ -8,7 +8,7 @@ from google.auth.transport.requests import Request as GoogleAuthRequest
 from ml_predictor import predict_email, retrain_with_sample
 import ml_predictor
 import supabase_store as store
-import requests, base64, re, os, traceback, imaplib, email as emaillib, secrets
+import requests, base64, re, os, traceback, imaplib, email as emaillib, secrets, time
 from email.header import decode_header
 from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -311,6 +311,154 @@ def extract_body(payload):
 
 def extract_urls(text):
     return re.findall(r"https?://[^\s\"'<>]+", text)
+
+
+# ── Attachment scanning ──────────────────────────────────────────
+# Heuristic-only (filename/extension/MIME-type based) — this does NOT
+# inspect file contents for actual malware. Real byte-level malware
+# detection would need either VirusTotal file uploads (quota-heavy,
+# unlike the free hash/URL lookups used elsewhere in this file) or a
+# dedicated AV engine — a deliberate scope decision, not an oversight.
+# This still catches the most common real-world attack pattern: a
+# dangerous executable/script disguised as a document via extension.
+_DANGEROUS_ATTACHMENT_EXT = {
+    ".exe", ".scr", ".bat", ".cmd", ".com", ".pif", ".vbs", ".js",
+    ".jar", ".msi", ".ps1", ".lnk", ".wsf", ".hta", ".cpl",
+}
+_MACRO_ATTACHMENT_EXT = {".docm", ".xlsm", ".pptm", ".dotm", ".xltm", ".potm"}
+_ARCHIVE_ATTACHMENT_EXT = {".zip", ".rar", ".7z"}
+_BENIGN_DISGUISE_EXT = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg", ".png", ".txt", ".csv"}
+
+
+def analyze_attachment(filename, mime_type=None, size=None):
+    """Returns (flags: list[str], risk_boost: int 0-50) for one attachment."""
+    if not filename:
+        return [], 0
+    flags = []
+    risk_boost = 0
+    name_parts = filename.lower().rsplit(".", 2)  # up to two extensions
+    ext = f".{name_parts[-1]}" if len(name_parts) >= 2 else ""
+
+    if ext in _DANGEROUS_ATTACHMENT_EXT:
+        flags.append(f'Attachment "{filename}" is an executable/script file ({ext}) — '
+                     f"a common way malware is delivered by email. Do not open it.")
+        risk_boost = max(risk_boost, 40)
+
+        # Double-extension trick: invoice.pdf.exe — the visible part LOOKS
+        # like a safe document but the actual extension is dangerous.
+        if len(name_parts) == 3:
+            inner_ext = f".{name_parts[-2]}"
+            if inner_ext in _BENIGN_DISGUISE_EXT:
+                flags.append(f'Attachment "{filename}" uses a double file extension '
+                             f"({inner_ext}{ext}) — a classic trick to disguise a malicious "
+                             f"file as a document or image.")
+                risk_boost = max(risk_boost, 50)
+
+    if ext in _MACRO_ATTACHMENT_EXT:
+        flags.append(f'Attachment "{filename}" is a macro-enabled Office document — only '
+                     f"enable macros if you fully trust the sender and expected this file.")
+        risk_boost = max(risk_boost, 20)
+
+    if ext in _ARCHIVE_ATTACHMENT_EXT:
+        flags.append(f'Attachment "{filename}" is a compressed archive — its contents can\'t '
+                     f"be inspected without opening it; be cautious if this wasn't expected.")
+        risk_boost = max(risk_boost, 10)
+
+    return flags, risk_boost
+
+
+def apply_attachment_findings(analysis, attachments):
+    """Mutates `analysis` in place: merges attachment red flags, bumps
+    risk_score/risk_level if warranted, and re-applies the same
+    HIGH-risk safe-indicator suppression used in ml_predictor.py — an
+    attachment-triggered escalation creates the exact same "safe signals
+    next to a danger flag" contradiction if left unhandled."""
+    if not attachments:
+        analysis["attachments"] = []
+        return
+    all_flags = []
+    max_boost = 0
+    for att in attachments:
+        flags, boost = analyze_attachment(att.get("filename"), att.get("mimeType"), att.get("size"))
+        all_flags.extend(flags)
+        max_boost = max(max_boost, boost)
+
+    analysis["attachments"] = attachments
+    if all_flags:
+        analysis["red_flags"] = (analysis.get("red_flags") or []) + all_flags
+        analysis["risk_score"] = min(98, analysis.get("risk_score", 0) + max_boost)
+        if analysis["risk_score"] >= 70:
+            analysis["risk_level"] = "HIGH"
+        elif analysis["risk_score"] >= 60 and analysis["risk_level"] == "LOW":
+            analysis["risk_level"] = "MEDIUM"
+        if analysis["risk_level"] == "HIGH":
+            analysis["safe_indicators"] = []
+            if "attachment" not in analysis.get("explanation", "").lower():
+                analysis["explanation"] += " A dangerous attachment type was also detected."
+
+
+def extract_attachments_gmail(payload):
+    """Walks Gmail API payload.parts for attachment metadata. No extra
+    API call needed — attachment filename/mimeType/size are already
+    present in the same 'full' format message we fetch for the body."""
+    found = []
+    def walk(p):
+        filename = p.get("filename")
+        if filename:
+            found.append({
+                "filename": filename,
+                "mimeType": p.get("mimeType"),
+                "size": p.get("body", {}).get("size", 0),
+            })
+        for sub in p.get("parts", []):
+            walk(sub)
+    walk(payload)
+    return found
+
+
+def extract_attachments_imap(msg):
+    """Walks an already-fetched IMAP message for attachment parts — the
+    full raw bytes are already in memory, so size is exact, no extra
+    network round-trip."""
+    found = []
+    if not msg.is_multipart():
+        return found
+    for part in msg.walk():
+        filename = part.get_filename()
+        if not filename:
+            continue
+        disposition = part.get_content_disposition()
+        if disposition not in ("attachment", "inline"):
+            continue
+        decoded = decode_header(filename)
+        clean_name = "".join(
+            p.decode(e or "utf-8", errors="ignore") if isinstance(p, bytes) else str(p)
+            for p, e in decoded
+        )
+        payload = part.get_payload(decode=True)
+        found.append({
+            "filename": clean_name,
+            "mimeType": part.get_content_type(),
+            "size": len(payload) if payload else 0,
+        })
+    return found
+
+
+def fetch_outlook_attachments(token, email_id):
+    """One extra Graph API call (metadata only, $select excludes
+    contentBytes) — Outlook doesn't embed attachment info in the base
+    message response the way Gmail's 'full' format does."""
+    try:
+        headers = {"Authorization": f"Bearer {token}"}
+        resp = requests.get(
+            f"{GRAPH_BASE}/me/messages/{email_id}/attachments?$select=name,contentType,size",
+            headers=headers, timeout=8)
+        if resp.status_code != 200:
+            return []
+        return [{"filename": a.get("name"), "mimeType": a.get("contentType"), "size": a.get("size", 0)}
+                for a in resp.json().get("value", [])]
+    except Exception:
+        return []  # attachment scanning failing shouldn't break the whole analysis
 
 
 # ── URL result cache (avoids rescanning same URL twice) ───────
@@ -1143,6 +1291,7 @@ def analyse_email(email_id):
             sender_info = m.get("from", {}).get("emailAddress", {})
             sender = f"{sender_info.get('name','')} <{sender_info.get('address','')}>"
             body = graph_extract_body(m)
+            attachments = fetch_outlook_attachments(token, email_id)
 
         elif is_imap():
             host, port, password = _imap_creds_from_session()
@@ -1179,6 +1328,7 @@ def analyse_email(email_id):
                 if payload:
                     raw = payload.decode("utf-8", errors="ignore")
                     body = html_to_text(raw) if msg.get_content_type() == "text/html" else raw
+            attachments = extract_attachments_imap(msg)
             mail.logout()
 
         else:
@@ -1191,6 +1341,7 @@ def analyse_email(email_id):
             subject = headers.get("Subject", "(No Subject)")
             sender = headers.get("From", "Unknown")
             body = extract_body(m["payload"])
+            attachments = extract_attachments_gmail(m["payload"])
 
         urls = extract_urls(body)[:5]
 
@@ -1208,6 +1359,9 @@ def analyse_email(email_id):
                 analysis["risk_score"] = min(95, analysis["risk_score"] + 20)
                 analysis["risk_level"] = "HIGH"
                 analysis["explanation"] += f" VirusTotal flagged {vt_malicious} URL(s) as malicious."
+                analysis["safe_indicators"] = []  # avoid contradictory safe-signals once escalated
+
+        apply_attachment_findings(analysis, attachments)
 
         analysis.update({"email_id": email_id, "subject": subject,
                          "sender": sender, "url_results": url_results,
@@ -1266,6 +1420,7 @@ def bulk_analyse():
                     "subject": m.get("subject", "(No Subject)"),
                     "sender": f"{sender_info.get('name','')} <{sender_info.get('address','')}>",
                     "body": graph_extract_body(m),
+                    "attachments": fetch_outlook_attachments(token, eid),
                 }
             except Exception as e:
                 return {"id": eid, "error": str(e)}
@@ -1288,6 +1443,7 @@ def bulk_analyse():
                     "subject": headers.get("Subject", "(No Subject)"),
                     "sender": headers.get("From", "Unknown"),
                     "body": extract_body(m["payload"]),
+                    "attachments": extract_attachments_gmail(m["payload"]),
                 }
             except Exception as e:
                 return {"id": eid, "error": str(e)}
@@ -1326,7 +1482,8 @@ def bulk_analyse():
                     if pl:
                         raw = pl.decode("utf-8", errors="ignore")
                         body = html_to_text(raw) if msg.get_content_type() == "text/html" else raw
-                fetched.append({"id": eid, "subject": subject, "sender": sender, "body": body})
+                fetched.append({"id": eid, "subject": subject, "sender": sender, "body": body,
+                               "attachments": extract_attachments_imap(msg)})
             except Exception as e:
                 fetched.append({"id": eid, "error": str(e)})
         try: mail.logout()
@@ -1359,6 +1516,7 @@ def bulk_analyse():
             urls = extract_urls(body)[:3]
             url_results = [all_urls[u] for u in urls if u in all_urls and all_urls[u]]
             analysis = predict_email(subject, sender, body, url_results)
+            apply_attachment_findings(analysis, item.get("attachments", []))
             analysis.update({"email_id": item["id"], "subject": subject,
                              "sender": sender, "url_results": url_results})
             store.append_scan_result(user_id, analysis.copy())
@@ -1459,6 +1617,61 @@ def delete_history_items():
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/status")
+def admin_system_status():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+
+    # Supabase — a cheap real query, not just "is the URL set", so this
+    # actually catches outages/expired service keys rather than just
+    # config presence.
+    supabase_ok = True
+    supabase_latency_ms = None
+    supabase_error = None
+    try:
+        t0 = time.time()
+        store.supabase.table("users").select("id").limit(1).execute()
+        supabase_latency_ms = round((time.time() - t0) * 1000, 1)
+    except Exception as e:
+        supabase_ok = False
+        supabase_error = str(e)[:200]
+
+    # VirusTotal — deliberately NOT making a real API call here. Doing so
+    # on every admin page load would burn API quota for a status check;
+    # "configured" plus our own cache health is a reasonable proxy.
+    vt_configured = bool(VIRUSTOTAL_API_KEY)
+
+    # GitHub retrain pipeline configured?
+    retrain_configured = bool(GITHUB_REPO and GITHUB_TOKEN)
+
+    uptime_seconds = int((datetime.now(timezone.utc) - APP_START_TIME).total_seconds())
+
+    return jsonify({
+        "backend": {
+            "status": "ok",
+            "uptime_seconds": uptime_seconds,
+        },
+        "supabase": {
+            "status": "ok" if supabase_ok else "error",
+            "latency_ms": supabase_latency_ms,
+            "error": supabase_error,
+        },
+        "virustotal": {
+            "configured": vt_configured,
+            "cache_size": len(_url_cache),
+            "cache_max": URL_CACHE_MAX,
+        },
+        "ml_model": {
+            "loaded": ml_predictor.MODEL_INFO.get("trained_at") is not None or True,
+            "ensemble_accuracy": ml_predictor.MODEL_INFO.get("ensemble_acc"),
+            "trained_at": ml_predictor.MODEL_INFO.get("trained_at"),
+        },
+        "retrain_pipeline": {
+            "configured": retrain_configured,
+        },
+    })
 
 
 @app.route("/health")

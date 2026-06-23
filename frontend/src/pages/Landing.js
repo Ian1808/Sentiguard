@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { API } from '../utils/api';
+import { useLanguage } from '../i18n/LanguageContext';
 import {
   Shield, Mail, User, Eye, EyeOff, Server,
   ChevronDown, ChevronUp, CheckCircle, XCircle,
@@ -18,6 +19,7 @@ function Logo({ size = 17 }) {
 }
 
 export default function Landing({ setUser }) {
+  const { t } = useLanguage();
   const [mode,     setMode]     = useState('choice');
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState('');
@@ -189,7 +191,7 @@ export default function Landing({ setUser }) {
             </div>
             <button className="btn btn-primary" onClick={handleGmailLogin} disabled={loading}
               style={{ width:'100%', justifyContent:'center', padding:'12px', fontSize:14 }}>
-              <Mail size={15}/> {loading ? 'Connecting…' : 'Sign in with Google'}
+              <Mail size={15}/> {loading ? 'Connecting…' : t('sign_in_google')}
             </button>
             <p style={{ fontSize:11, color:'var(--text-muted)', textAlign:'center', marginTop:10 }}>
               Read-only access · Scan results saved to your history
@@ -282,7 +284,7 @@ export default function Landing({ setUser }) {
               )}
               <button type="submit" className="btn btn-primary" disabled={loading}
                 style={{ width:'100%', justifyContent:'center', padding:'12px', fontSize:14 }}>
-                <Lock size={14}/> {loading ? 'Connecting…' : 'Connect Mailbox'}
+                <Lock size={14}/> {loading ? 'Connecting…' : t('connect_mailbox')}
               </button>
             </form>
             <div style={{ marginTop:12, padding:'9px 11px', background:'var(--bg-surface)', borderRadius:7, fontSize:10, color:'var(--text-muted)', lineHeight:1.7 }}>
@@ -303,7 +305,7 @@ export default function Landing({ setUser }) {
             </div>
             <button className="btn btn-secondary" onClick={handleGuestLogin} disabled={loading}
               style={{ width:'100%', justifyContent:'center', padding:'12px', fontSize:14 }}>
-              <User size={14}/> {loading ? 'Loading…' : 'Continue as Guest'}
+              <User size={14}/> {loading ? 'Loading…' : t('continue_guest')}
             </button>
           </div>
         )}
@@ -325,6 +327,10 @@ export default function Landing({ setUser }) {
           </div>
         )}
       </div>
+
+      <footer style={{ textAlign:'center', padding:'16px 16px 20px', fontSize:11, color:'var(--text-muted)' }}>
+        © {new Date().getFullYear()} SentiGuard. All rights reserved.
+      </footer>
     </div>
   );
 }

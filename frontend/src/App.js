@@ -6,6 +6,7 @@ import GuestDash from './pages/GuestDash';
 import BlockedScreen from './components/BlockedScreen';
 import axios from 'axios';
 import { API, ensureCsrfToken, setCsrfToken } from './utils/api';
+import { LanguageProvider } from './i18n/LanguageContext';
 
 axios.defaults.withCredentials = true;
 
@@ -77,17 +78,19 @@ export default function App() {
   const isGuest = user?.is_guest;
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={
-          user ? <Navigate to="/dashboard"/> : <Landing setUser={handleSetUser}/>
-        }/>
-        <Route path="/dashboard" element={
-          !user ? <Navigate to="/"/> :
-          isGuest ? <GuestDash user={user} setUser={handleSetUser}/> :
-          <Dashboard user={user} setUser={handleSetUser} mode={mode} isAdmin={isAdmin}/>
-        }/>
-      </Routes>
-    </BrowserRouter>
+    <LanguageProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={
+            user ? <Navigate to="/dashboard"/> : <Landing setUser={handleSetUser}/>
+          }/>
+          <Route path="/dashboard" element={
+            !user ? <Navigate to="/"/> :
+            isGuest ? <GuestDash user={user} setUser={handleSetUser}/> :
+            <Dashboard user={user} setUser={handleSetUser} mode={mode} isAdmin={isAdmin}/>
+          }/>
+        </Routes>
+      </BrowserRouter>
+    </LanguageProvider>
   );
 }

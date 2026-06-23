@@ -4,6 +4,17 @@ All notable changes to SentiGuard, newest first.
 
 ---
 
+## v2.4
+
+- **Attachment scanning (heuristic)** — emails are now checked for dangerous attachment types: executables/scripts (`.exe`, `.js`, `.vbs`, etc.), macro-enabled Office documents, and the classic double-extension disguise trick (e.g. `invoice.pdf.exe`). Works across Gmail, Outlook, and IMAP. This is filename/MIME-type heuristic detection only — it does not scan file contents for actual malware; that would need VirusTotal file uploads or a dedicated AV engine, a deliberate scope decision for now.
+- **"Why this looks safe" explanations** — the existing safe-signal detection is now properly gated: a HIGH-risk email can no longer show contradictory "safe signals" (e.g. a phishing email with a friendly greeting) right next to its red flags. Added a new signal: "all links checked clean by VirusTotal." For LOW-risk emails, the safe-signals card is now explicitly framed as "Why This Looks Safe."
+- **Admin System Status page** — new section in the admin dashboard showing live backend uptime, Supabase connectivity + latency, VirusTotal cache health, ML model info, and retrain pipeline configuration status, each with a clear OK/warning/error indicator.
+- **Onboarding tour** — first-time users (per account) see a short 4-step walkthrough covering Inbox Scanner, Dashboard, and Settings. Replayable anytime from Settings → Help.
+- **Bahasa Malaysia UI (foundation)** — navigation, page titles, and major section headers in Settings/Dashboard now support a language toggle (Settings → Appearance). Switching to Bahasa Malaysia shows a one-time notice that translation coverage is partial — descriptions and error messages are still English-only for now.
+- **Copyright footer** — added to the Landing and About pages.
+- Fixed a stale "v2.2" version badge on the About page.
+- **Known limitation, explicitly deferred this round:** auto-quarantine (auto-labeling/moving high-risk emails) was scoped out — it requires upgrading from `gmail.readonly`/`Mail.Read` to `gmail.modify`/`Mail.ReadWrite`, which means every existing linked account would need to re-authenticate. Revisit when ready to take that on.
+
 ## v2.3
 
 - **Fixed CSRF protection actually working in production** — the double-submit-cookie pattern from v2.2 relied on frontend JS reading a cookie set by the backend, which silently breaks once frontend (Vercel) and backend (Render) are on separate domains: `document.cookie` can't read a cookie set by a cross-origin response. Every state-changing request (login, analyse, switch accounts, etc.) was failing `csrf_failed`. Backend now hands the token to the frontend via the JSON body (`/auth/csrf-token`, also echoed in `/auth/user`); frontend holds it in memory instead of reading a cookie. Added a full pytest regression suite for this specifically.

@@ -12,6 +12,8 @@ import ExportModal from '../components/ExportModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import AboutPage from './AboutPage';
 import SettingsPage, { DEFAULT_SETTINGS } from './SettingsPage';
+import OnboardingModal from '../components/OnboardingModal';
+import { useLanguage } from '../i18n/LanguageContext';
 import AdminDashboard from './AdminDashboard';
 import { exportPDF } from '../utils/exportPDF';
 import { exportCSV } from '../utils/exportCSV';
@@ -36,6 +38,7 @@ function useIsMobile() {
 }
 
 export default function Dashboard({ user, setUser, mode, isAdmin }) {
+  const { t } = useLanguage();
   const isMobile = useIsMobile();
   const isImap = mode === 'imap';
   const isGmail = mode === 'user';
@@ -50,6 +53,17 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
   // collide.
   const cacheKey = user?.email ? `sentiguard_inbox_${mode}_${user.email}` : null;
   const CACHE_MAX_AGE_MS = 30 * 60 * 1000; // 30 min — stale cache is ignored entirely
+
+  // ── First-time onboarding tour ──────────────────────────────────
+  const onboardingKey = user?.email ? `sentiguard_onboarding_seen_${user.email}` : null;
+  const [showOnboarding, setShowOnboarding] = useState(() => {
+    if (!onboardingKey) return false;
+    try { return !localStorage.getItem(onboardingKey); } catch { return false; }
+  });
+  const dismissOnboarding = () => {
+    setShowOnboarding(false);
+    if (onboardingKey) { try { localStorage.setItem(onboardingKey, '1'); } catch {} }
+  };
 
   // ── User preferences (per-account, saved on this device) ──────
   const settingsKey = user?.email ? `sentiguard_settings_${user.email}` : null;
@@ -523,12 +537,12 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
         {/* Mailbox stats */}
         <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-            <span className="section-label">Mailbox</span>
+            <span className="section-label">{t('mailbox')}</span>
             <button onClick={() => fetchAllIds(filterQuery)}
               style={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', color: 'var(--accent-light)', cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 6, fontWeight: 500 }}
               onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--accent-border)'; e.currentTarget.style.background = 'var(--accent-glow)'; }}
               onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--bg-border)'; e.currentTarget.style.background = 'var(--bg-elevated)'; }}>
-              <RefreshCw size={12} /> Refresh
+              <RefreshCw size={12} /> {t('refresh')}
             </button>
           </div>
           {lastCheckedAt && (
@@ -573,14 +587,14 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
                 fontSize: 11, fontWeight: 600, color: 'var(--accent-light)', background: 'none',
                 border: '1px solid var(--accent-border)', borderRadius: 6, padding: '4px 10px', cursor: 'pointer', flexShrink: 0,
               }}>
-              Load full inbox
+              {t('load_full_inbox')}
             </button>
           </div>
         )}
         {!idsLoading && maxSlider > 0 && (
           <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--bg-border)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span className="section-label">Show Emails</span>
+              <span className="section-label">{t('show_emails')}</span>
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent-light)' }}>{Math.min(showCount, maxSlider)}/{maxSlider.toLocaleString()}</span>
             </div>
             <input type="range" min={1} max={maxSlider} value={Math.min(showCount, maxSlider)}
@@ -630,11 +644,11 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
         {/* Nav */}
         <nav style={{ flex: 1, padding: '6px' }}>
           {[
-            { id: 'inbox', label: 'Inbox Scanner', icon: <Mail size={14} /> },
-            { id: 'stats', label: 'Dashboard', icon: <BarChart2 size={14} /> },
-            { id: 'settings', label: 'Settings', icon: <Settings size={14} /> },
-            ...(isAdmin ? [{ id: 'admin', label: 'Admin', icon: <ShieldAlert size={14} /> }] : []),
-            { id: 'about', label: 'About', icon: <Info size={14} /> },
+            { id: 'inbox', label: t('nav_inbox'), icon: <Mail size={14} /> },
+            { id: 'stats', label: t('nav_dashboard'), icon: <BarChart2 size={14} /> },
+            { id: 'settings', label: t('nav_settings'), icon: <Settings size={14} /> },
+            ...(isAdmin ? [{ id: 'admin', label: t('nav_admin'), icon: <ShieldAlert size={14} /> }] : []),
+            { id: 'about', label: t('nav_about'), icon: <Info size={14} /> },
           ].map(item => (
             <button key={item.id} onClick={() => { setView(item.id); if (isMobile) setSidebarOpen(false); }}
               style={{
@@ -656,11 +670,11 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
         <div style={{ padding: '6px', borderTop: '1px solid var(--bg-border)', display: 'flex', flexDirection: 'column', gap: 4 }}>
           <button className="btn btn-secondary" onClick={() => setExportModalOpen(true)} disabled={!scanHistory.length}
             style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--accent-light)', opacity: scanHistory.length ? 1 : 0.4 }}>
-            <Download size={12} /> Export Report
+            <Download size={12} /> {t('export_report')}
           </button>
           <button className="btn btn-secondary" onClick={() => setConfirmDialog('logout')}
             style={{ width: '100%', justifyContent: 'center', fontSize: 11, color: 'var(--red)' }}>
-            <LogOut size={12} /> Sign Out
+            <LogOut size={12} /> {t('sign_out')}
           </button>
         </div>
       </aside>
@@ -778,7 +792,8 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
           ) : view === 'settings' ? (
             <SettingsPage settings={settings} onChange={updateSettings} user={user} mode={mode}
               onClearCache={clearInboxCache} onClearHistory={() => setConfirmDialog('clearHistory')}
-              historyCount={scanHistory.length} setUser={setUser} />
+              historyCount={scanHistory.length} setUser={setUser}
+              onReplayTour={() => setShowOnboarding(true)} />
           ) : view === 'stats' ? (
             <DashboardStats scanHistory={scanHistory} onDeleteItems={handleDeleteItems} />
           ) : (
@@ -860,6 +875,7 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
           onCancel={() => setConfirmDialog(null)}
         />
       )}
+      {showOnboarding && <OnboardingModal onClose={dismissOnboarding} />}
     </div>
   );
 }

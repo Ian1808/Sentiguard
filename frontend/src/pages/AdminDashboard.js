@@ -9,6 +9,7 @@ import {
 import {
   Users, ScanLine, ShieldAlert, Cpu, RefreshCw, Loader, Search, Trash2,
   Activity, ShieldOff, ShieldCheck, Download, Sparkles, ExternalLink,
+  CheckCircle, XCircle, AlertTriangle, Database, Brain, ShieldHalf,
 } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -50,6 +51,24 @@ function csvEscape(value) {
   return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
 }
 
+function StatusTile({ icon, label, ok, warn, detail }) {
+  const color = !ok ? 'var(--red)' : warn ? 'var(--yellow)' : 'var(--green)';
+  const StatusIcon = !ok ? XCircle : warn ? AlertTriangle : CheckCircle;
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
+      borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)',
+    }}>
+      <div style={{ color: 'var(--text-muted)', flexShrink: 0 }}>{icon}</div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>{label}</div>
+        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 1 }}>{detail}</div>
+      </div>
+      <StatusIcon size={14} color={color} style={{ flexShrink: 0 }} />
+    </div>
+  );
+}
+
 export default function AdminDashboard() {
   const [stats, setStats] = useState(null);
   const [users, setUsers] = useState([]);
@@ -67,6 +86,17 @@ export default function AdminDashboard() {
   const [retrainConfirmOpen, setRetrainConfirmOpen] = useState(false);
   const [auditLog, setAuditLog] = useState([]);
   const [auditLoading, setAuditLoading] = useState(true);
+  const [systemStatus, setSystemStatus] = useState(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+
+  const loadSystemStatus = useCallback(async () => {
+    setStatusLoading(true);
+    try {
+      const r = await axios.get(`${API}/admin/status`);
+      setSystemStatus(r.data);
+    } catch (_) { /* non-critical — section just shows as unavailable */ }
+    setStatusLoading(false);
+  }, []);
 
   const loadAuditLog = useCallback(async () => {
     setAuditLoading(true);
@@ -105,7 +135,7 @@ export default function AdminDashboard() {
     } catch (e) { /* non-critical, just skip showing it */ }
   }, []);
 
-  useEffect(() => { load(rangeDays); loadRetrainStatus(); loadAuditLog(); }, [load, loadRetrainStatus, loadAuditLog]);
+  useEffect(() => { load(rangeDays); loadRetrainStatus(); loadAuditLog(); loadSystemStatus(); }, [load, loadRetrainStatus, loadAuditLog, loadSystemStatus]);
 
   // Re-fetch just the time-windowed stats when the range changes (after initial load)
   useEffect(() => {
@@ -240,6 +270,65 @@ export default function AdminDashboard() {
         <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 16 }}>
           Site-wide usage across every account — only visible to admins.
         </p>
+
+        {/* System status */}
+        <div className="card" style={{ marginBottom: 22 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Activity size={14} /> System Status
+            </h3>
+            <button onClick={loadSystemStatus} className="btn btn-secondary" style={{ fontSize: 11 }}>
+              <RefreshCw size={11} /> Refresh
+            </button>
+          </div>
+          {statusLoading ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)', fontSize: 12.5, padding: '8px 0' }}>
+              <Loader size={13} style={{ animation: 'spin 1s linear infinite' }} /> Checking system status…
+            </div>
+          ) : !systemStatus ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>Could not load system status.</div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
+              <StatusTile
+                icon={<ShieldHalf size={15} />}
+                label="Backend"
+                ok={systemStatus.backend.status === 'ok'}
+                detail={`Up ${formatUptime(systemStatus.backend.uptime_seconds)}`}
+              />
+              <StatusTile
+                icon={<Database size={15} />}
+                label="Database"
+                ok={systemStatus.supabase.status === 'ok'}
+                detail={systemStatus.supabase.status === 'ok'
+                  ? `${systemStatus.supabase.latency_ms}ms latency`
+                  : (systemStatus.supabase.error || 'Connection failed')}
+              />
+              <StatusTile
+                icon={<ShieldAlert size={15} />}
+                label="VirusTotal"
+                ok={systemStatus.virustotal.configured}
+                warn={systemStatus.virustotal.configured && systemStatus.virustotal.cache_size >= systemStatus.virustotal.cache_max}
+                detail={systemStatus.virustotal.configured
+                  ? `Cache: ${systemStatus.virustotal.cache_size}/${systemStatus.virustotal.cache_max}`
+                  : 'Not configured'}
+              />
+              <StatusTile
+                icon={<Brain size={15} />}
+                label="ML Model"
+                ok={systemStatus.ml_model.loaded}
+                detail={systemStatus.ml_model.trained_at
+                  ? `Trained ${new Date(systemStatus.ml_model.trained_at).toLocaleDateString()}`
+                  : 'Trained date unknown'}
+              />
+              <StatusTile
+                icon={<Sparkles size={15} />}
+                label="Retrain Pipeline"
+                ok={systemStatus.retrain_pipeline.configured}
+                detail={systemStatus.retrain_pipeline.configured ? 'Configured' : 'Not configured'}
+              />
+            </div>
+          )}
+        </div>
 
         {/* Time range selector */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 22, flexWrap: 'wrap' }}>

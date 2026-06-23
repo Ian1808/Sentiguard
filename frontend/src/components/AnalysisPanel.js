@@ -4,7 +4,7 @@ import { API } from '../utils/api';
 import {
   Shield, AlertTriangle, CheckCircle, XCircle, Link,
   Info, Zap, AlertCircle, ThumbsUp, ThumbsDown, Brain,
-  Calendar, ChevronDown, ChevronUp, Mail
+  Calendar, ChevronDown, ChevronUp, Mail, Paperclip
 } from 'lucide-react';
 
 // ── Risk colours as plain hex (not CSS vars) for use in gradients ──
@@ -399,7 +399,7 @@ export default function AnalysisPanel({ email, analysis, analysing, error }) {
           {analysis.safe_indicators?.length > 0 && (
             <div className="card">
               <div style={{ fontSize:12, fontWeight:600, color:'#4ade80', marginBottom:10, display:'flex', alignItems:'center', gap:6 }}>
-                <CheckCircle size={13}/> Safe Signals ({analysis.safe_indicators.length})
+                <CheckCircle size={13}/> {analysis.risk_level === 'LOW' ? 'Why This Looks Safe' : 'Safe Signals'} ({analysis.safe_indicators.length})
               </div>
               {analysis.safe_indicators.map((s,i) => (
                 <div key={i} style={{ fontSize:12, color:'#86efac', marginBottom:6, display:'flex', gap:6, lineHeight:1.5 }}>
@@ -451,6 +451,36 @@ export default function AnalysisPanel({ email, analysis, analysing, error }) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Attachments */}
+      {analysis.attachments?.length > 0 && (
+        <div className="card" style={{ marginBottom:14 }}>
+          <div style={{ fontSize:13, fontWeight:600, color:'var(--accent-light)', marginBottom:12, display:'flex', alignItems:'center', gap:6 }}>
+            <Paperclip size={13}/> Attachments ({analysis.attachments.length})
+          </div>
+          {analysis.attachments.map((a, i) => {
+            const flagged = analysis.red_flags?.some(f => f.includes(`"${a.filename}"`));
+            const acol = flagged ? '#f87171' : '#4ade80';
+            const abg  = flagged ? 'rgba(248,113,113,0.08)' : 'rgba(74,222,128,0.08)';
+            const sizeKb = a.size ? `${(a.size / 1024).toFixed(1)} KB` : '';
+            return (
+              <div key={i} style={{ marginBottom:8, padding:'10px 12px', background:abg, borderRadius:8, border:`1px solid ${acol}33`, display:'flex', justifyContent:'space-between', gap:10, alignItems:'center' }}>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontSize:12, color:'var(--text-primary)', fontWeight:600, wordBreak:'break-all' }}>{a.filename || '(unnamed)'}</div>
+                  <div style={{ fontSize:10.5, color:'var(--text-muted)', marginTop:2 }}>{a.mimeType}{sizeKb && ` · ${sizeKb}`}</div>
+                </div>
+                <span style={{ fontSize:11, fontWeight:600, color:acol, flexShrink:0 }}>
+                  {flagged ? '⚠️ Risky' : '✓ OK'}
+                </span>
+              </div>
+            );
+          })}
+          <div style={{ fontSize:10.5, color:'var(--text-muted)', marginTop:6, lineHeight:1.5 }}>
+            Attachment checks are based on file type and naming patterns only — they don't scan file
+            contents for malware.
+          </div>
         </div>
       )}
 

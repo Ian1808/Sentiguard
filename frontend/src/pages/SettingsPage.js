@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { API } from '../utils/api';
-import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield, Plus, RefreshCw, X, Loader, Sun, Moon } from 'lucide-react';
+import { Bell, Clock, ListFilter, User, Trash2, Mail, Server, Shield, Plus, RefreshCw, X, Loader, Sun, Moon, HelpCircle, Globe } from 'lucide-react';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export const DEFAULT_SETTINGS = {
   pollIntervalMs: 45000,
@@ -53,7 +54,8 @@ function Toggle({ checked, onChange }) {
   );
 }
 
-export default function SettingsPage({ settings, onChange, user, mode, onClearCache, onClearHistory, historyCount, setUser }) {
+export default function SettingsPage({ settings, onChange, user, mode, onClearCache, onClearHistory, historyCount, setUser, onReplayTour }) {
+  const { t, language, setLanguage } = useLanguage();
   const modeLabel = { user: 'Gmail (OAuth)', outlook: 'Microsoft (OAuth)', imap: 'IMAP', guest: 'Guest' }[mode] || mode;
   const ModeIcon = mode === 'imap' ? Server : Mail;
   const ICON_FOR_MODE = { user: Mail, outlook: Mail, imap: Server };
@@ -156,7 +158,7 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
     <div style={{ flex: 1, overflowY: 'auto', width: '100%' }}>
       <div style={{ maxWidth: 680, margin: '0 auto', padding: 'clamp(16px,4vw,32px)' }}>
 
-        <h1 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4, color: 'var(--text-primary)' }}>Settings</h1>
+        <h1 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4, color: 'var(--text-primary)' }}>{t('settings_title')}</h1>
         <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 24 }}>
           Preferences are saved on this device for your account.
         </p>
@@ -289,7 +291,7 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
 
         {/* Appearance */}
         <div className="card" style={{ marginBottom: 18 }}>
-          <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>Appearance</h2>
+          <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>{t('appearance')}</h2>
           <Row icon={<Sun size={15} />} title="Theme"
             desc="Switch between dark and light mode for the app.">
             <div style={{ display: 'flex', gap: 6 }}>
@@ -310,6 +312,26 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
               ))}
             </div>
           </Row>
+          <Row icon={<Globe size={15} />} title={t('language')}
+            desc="Switches navigation and page titles. Some text — descriptions, error messages, etc. — is still English-only for now.">
+            <div style={{ display: 'flex', gap: 6 }}>
+              {[
+                { id: 'en', label: 'English' },
+                { id: 'ms', label: 'Bahasa Malaysia' },
+              ].map(opt => (
+                <button key={opt.id} onClick={() => setLanguage(opt.id)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600,
+                    padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
+                    border: language === opt.id ? '1px solid var(--accent)' : '1px solid var(--bg-border)',
+                    background: language === opt.id ? 'var(--accent-glow)' : 'var(--bg-elevated)',
+                    color: language === opt.id ? 'var(--accent-light)' : 'var(--text-secondary)',
+                  }}>
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </Row>
         </div>
 
         {/* Inbox display */}
@@ -324,9 +346,22 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
           </Row>
         </div>
 
+        {/* Help */}
+        {onReplayTour && (
+          <div className="card" style={{ marginBottom: 18 }}>
+            <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>{t('help')}</h2>
+            <Row icon={<HelpCircle size={15} />} title="Replay the welcome tour"
+              desc="Walk through how Inbox Scanner, Dashboard, and Settings work again.">
+              <button className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={onReplayTour}>
+                Replay tour
+              </button>
+            </Row>
+          </div>
+        )}
+
         {/* Data & privacy */}
         <div className="card" style={{ marginBottom: 18 }}>
-          <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>Data on This Device</h2>
+          <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--accent-light)' }}>{t('data_on_device')}</h2>
           <Row icon={<Trash2 size={15} />} title="Clear cached inbox"
             desc="Removes the locally cached email list used to make the inbox open instantly. Your scan history on the server is not affected.">
             <button className="btn btn-secondary" style={{ fontSize: 11.5 }} onClick={onClearCache}>
@@ -346,12 +381,12 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
 
         {mode !== 'guest' && (
           <div className="card" style={{ marginBottom: 18, borderColor: 'var(--red)' }}>
-            <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--red)' }}>Danger Zone</h2>
+            <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--red)' }}>{t('danger_zone')}</h2>
             <Row icon={<Trash2 size={15} color="var(--red)" />} title="Delete your account"
               desc="Permanently deletes your account, scan history, and any linked accounts. This cannot be undone — there is no recovery period.">
               <button className="btn btn-secondary" style={{ fontSize: 11.5, color: 'var(--red)' }}
                 onClick={() => setDeleteConfirmOpen(true)}>
-                Delete account
+                {t('delete_account')}
               </button>
             </Row>
             {deleteError && <div style={{ fontSize: 11.5, color: 'var(--red)', marginTop: 6 }}>{deleteError}</div>}

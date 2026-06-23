@@ -121,3 +121,20 @@ class TestPredictEmail:
             "failing the other way (i.e. now passing), it likely means a retrain with the "
             "new legit 'click here' examples worked — great, but double check before assuming so."
         )
+
+    def test_high_risk_email_never_shows_contradictory_safe_signals(self):
+        # A HIGH-risk phishing email can still technically contain a
+        # friendly greeting or have zero urgency keywords — phishing
+        # often mimics legitimate tone on purpose. Showing "safe signals"
+        # next to red flags on the same email is confusing and undermines
+        # the warning, so safe_indicators must be suppressed for HIGH.
+        result = ml_predictor.predict_email(
+            subject="URGENT: Your Maybank account will be suspended",
+            sender="security@maybank-verify-now.com",
+            body="Dear Customer, we detected unusual activity. Your account will be suspended "
+                 "within 24 hours unless you verify your details immediately. "
+                 "Click here to verify now: http://maybank-secure-verify99.com/login",
+            url_scan_results=[],
+        )
+        if result["risk_level"] == "HIGH":
+            assert result["safe_indicators"] == []

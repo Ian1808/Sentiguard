@@ -70,7 +70,7 @@ export default function AboutPage() {
             fontSize: '0.5em', fontWeight: 700, color: 'var(--accent-light)',
             background: 'var(--accent-glow)', border: '1px solid var(--accent-border)',
             borderRadius: 99, padding: '3px 10px', verticalAlign: 'middle', marginLeft: 6,
-          }}>v2.2</span></h1>
+          }}>v2.3</span></h1>
           <p style={{
             fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7,
             maxWidth: 520, margin: '0 auto 14px'
@@ -388,6 +388,10 @@ export default function AboutPage() {
         </div>
 
       </div>
+
+      <footer style={{ textAlign: 'center', padding: '20px 16px', fontSize: 11, color: 'var(--text-muted)' }}>
+        © {new Date().getFullYear()} SentiGuard. All rights reserved.
+      </footer>
     </div>
   );
 }
