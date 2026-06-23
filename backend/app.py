@@ -1,5 +1,7 @@
 from flask import Flask, redirect, request, session, jsonify
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from googleapiclient.discovery import build
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -37,6 +39,20 @@ _extra_origins = [o.strip() for o in os.environ.get("EXTRA_CORS_ORIGINS", "").sp
 CORS(app, supports_credentials=True,
      origins=[FRONTEND_URL, "http://localhost:3000", "http://localhost:5000"] + _extra_origins)
 
+# ── Rate limiting ────────────────────────────────────────────────────────
+# In-memory storage (default) is fine for a single Render instance — it
+# resets on restart, which just means limits reset too, not a problem.
+# If this ever moves to multiple instances, point storage_uri at Redis
+# instead so limits are shared across processes.
+# Global default is generous (normal usage never approaches it); tighter
+# per-route limits below target the two realistic abuse vectors: brute
+# forcing IMAP login, and scripted hammering of the email-analysis routes.
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    default_limits=["200 per minute"],
+)
+
 GOOGLE_CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
 GOOGLE_CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 VIRUSTOTAL_API_KEY = os.environ["VIRUSTOTAL_API_KEY"]
@@ -59,7 +75,7 @@ def is_admin():
 _BLOCK_CHECK_EXEMPT = {
     "login", "guest_login", "imap_login", "oauth_callback",
     "get_user", "microsoft_login", "microsoft_oauth_callback",
-    "logout", "health",
+    "logout", "health", "delete_own_account",
 }
 
 @app.before_request
@@ -307,6 +323,15 @@ def check_url_virustotal(url):
     with _url_cache_lock:
         if url in _url_cache:
             return _url_cache[url]
+    # In-memory cache is empty (fresh process, e.g. after a Render
+    # restart/sleep) — check the persisted Supabase cache before paying
+    # for another VirusTotal API call.
+    persisted = store.get_cached_url_result(url)
+    if persisted is not None:
+        with _url_cache_lock:
+            if len(_url_cache) < URL_CACHE_MAX:
+                _url_cache[url] = persisted
+        return persisted
     try:
         headers = {"x-apikey": VIRUSTOTAL_API_KEY}
         resp = requests.post("https://www.virustotal.com/api/v3/urls",
@@ -329,6 +354,10 @@ def check_url_virustotal(url):
     with _url_cache_lock:
         if len(_url_cache) < URL_CACHE_MAX:
             _url_cache[url] = result
+    # Only persist real results — don't cache transient errors to Supabase,
+    # or a momentary VT outage would get "stuck" as the cached answer.
+    if result.get("status") == "checked":
+        store.set_cached_url_result(url, result)
     return result
 
 
@@ -387,6 +416,7 @@ def login():
 
 
 @app.route("/auth/guest", methods=["POST"])
+@limiter.limit("20 per minute")
 def guest_login():
     session.clear()
     session["mode"] = "guest"
@@ -396,6 +426,7 @@ def guest_login():
 
 
 @app.route("/auth/imap", methods=["POST"])
+@limiter.limit("10 per minute")
 def imap_login():
     data = request.json or {}
     email_addr = data.get("email", "").strip().lower()
@@ -731,7 +762,13 @@ def admin_block_user(user_id):
         return jsonify({"error": "You can't block your own account"}), 400
     data = request.json or {}
     try:
+        target = store.get_user_by_id(user_id)
         store.block_user_account(user_id, reason=data.get("reason"))
+        store.log_admin_action(
+            session["user"]["email"], "block", target_user_id=user_id,
+            target_email=target.get("email") if target else None,
+            details={"reason": data.get("reason")},
+        )
         return jsonify({"success": True})
     except Exception as e:
         print(traceback.format_exc())
@@ -743,7 +780,12 @@ def admin_unblock_user(user_id):
     if not is_admin():
         return jsonify({"error": "Admin access required"}), 403
     try:
+        target = store.get_user_by_id(user_id)
         store.unblock_user_account(user_id)
+        store.log_admin_action(
+            session["user"]["email"], "unblock", target_user_id=user_id,
+            target_email=target.get("email") if target else None,
+        )
         return jsonify({"success": True})
     except Exception as e:
         print(traceback.format_exc())
@@ -757,8 +799,25 @@ def admin_delete_user(user_id):
     if user_id == session.get("user", {}).get("id"):
         return jsonify({"error": "You can't delete your own account from here — use Settings instead"}), 400
     try:
+        target = store.get_user_by_id(user_id)
         store.delete_user_account(user_id)
+        store.log_admin_action(
+            session["user"]["email"], "delete", target_user_id=user_id,
+            target_email=target.get("email") if target else None,
+        )
         return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/admin/audit-log")
+def admin_audit_log():
+    if not is_admin():
+        return jsonify({"error": "Admin access required"}), 403
+    try:
+        limit = min(int(request.args.get("limit", 100)), 500)
+        return jsonify({"log": store.get_audit_log(limit=limit)})
     except Exception as e:
         print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
@@ -794,6 +853,7 @@ def admin_trigger_retrain():
             json={"ref": "main"},
         )
         if resp.status_code == 204:
+            store.log_admin_action(session["user"]["email"], "retrain_trigger")
             return jsonify({"success": True,
                             "message": "Retrain workflow triggered. It will only deploy a new model if it passes the bias/accuracy safety gate."})
         return jsonify({"error": f"GitHub API returned {resp.status_code}: {resp.text[:300]}"}), 502
@@ -832,6 +892,23 @@ def admin_retrain_status():
 def logout():
     session.clear()
     return jsonify({"success": True})
+
+
+@app.route("/account/delete", methods=["POST"])
+def delete_own_account():
+    """Self-service permanent deletion — previously only admins could
+    delete accounts; users could only clear their scan history. Exempt
+    from the block check (a blocked user should still be able to leave)."""
+    user_id = session.get("user", {}).get("id")
+    if not user_id:
+        return jsonify({"error": "No account to delete (guest sessions aren't stored)"}), 400
+    try:
+        store.delete_user_account(user_id)
+        session.clear()
+        return jsonify({"success": True})
+    except Exception as e:
+        print(traceback.format_exc())
+        return jsonify({"error": str(e)}), 500
 
 
 # ── Email ID fetching (Gmail) ─────────────────────────────────
@@ -1164,6 +1241,7 @@ def analyse_text():
 
 
 @app.route("/analyse/bulk", methods=["POST"])
+@limiter.limit("5 per minute")
 def bulk_analyse():
     if is_guest(): return jsonify({"error": "Not available in guest mode"}), 403
     data = request.json or {}
@@ -1318,6 +1396,19 @@ def feedback():
                 print(f"[Feedback] {e}")
         return jsonify({"success": True})
     except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/digest")
+def weekly_digest():
+    """Powers the 'this week SentiGuard caught...' dashboard card."""
+    user_id = session.get("user", {}).get("id")
+    if not user_id or is_guest():
+        return jsonify({"error": "Digest isn't available for guest sessions"}), 400
+    try:
+        return jsonify(store.get_weekly_digest(user_id, days=7))
+    except Exception as e:
+        print(traceback.format_exc())
         return jsonify({"error": str(e)}), 500
 
 

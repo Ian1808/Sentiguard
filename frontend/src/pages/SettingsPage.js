@@ -53,7 +53,7 @@ function Toggle({ checked, onChange }) {
   );
 }
 
-export default function SettingsPage({ settings, onChange, user, mode, onClearCache, onClearHistory, historyCount }) {
+export default function SettingsPage({ settings, onChange, user, mode, onClearCache, onClearHistory, historyCount, setUser }) {
   const modeLabel = { user: 'Gmail (OAuth)', outlook: 'Microsoft (OAuth)', imap: 'IMAP', guest: 'Guest' }[mode] || mode;
   const ModeIcon = mode === 'imap' ? Server : Mail;
   const ICON_FOR_MODE = { user: Mail, outlook: Mail, imap: Server };
@@ -123,6 +123,23 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
   };
 
   const [removeTarget, setRemoveTarget] = useState(null); // account being confirmed for removal
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const handleDeleteAccount = async () => {
+    setDeleteBusy(true);
+    setDeleteError('');
+    try {
+      await axios.post(`${API}/account/delete`);
+      setDeleteConfirmOpen(false);
+      if (setUser) setUser(null);
+      window.location.href = '/';
+    } catch (e) {
+      setDeleteError(e.response?.data?.error || 'Failed to delete account. Please try again.');
+      setDeleteBusy(false);
+    }
+  };
 
   const handleRemove = async (accountId) => {
     setRemoveTarget(null);
@@ -326,6 +343,30 @@ export default function SettingsPage({ settings, onChange, user, mode, onClearCa
             </Row>
           )}
         </div>
+
+        {mode !== 'guest' && (
+          <div className="card" style={{ marginBottom: 18, borderColor: 'var(--red)' }}>
+            <h2 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4, color: 'var(--red)' }}>Danger Zone</h2>
+            <Row icon={<Trash2 size={15} color="var(--red)" />} title="Delete your account"
+              desc="Permanently deletes your account, scan history, and any linked accounts. This cannot be undone — there is no recovery period.">
+              <button className="btn btn-secondary" style={{ fontSize: 11.5, color: 'var(--red)' }}
+                onClick={() => setDeleteConfirmOpen(true)}>
+                Delete account
+              </button>
+            </Row>
+            {deleteError && <div style={{ fontSize: 11.5, color: 'var(--red)', marginTop: 6 }}>{deleteError}</div>}
+          </div>
+        )}
+
+        {deleteConfirmOpen && (
+          <ConfirmDialog
+            title="Delete your account permanently?"
+            message="This deletes your account, all scan history, and any linked accounts. This cannot be undone."
+            confirmLabel={deleteBusy ? 'Deleting…' : 'Delete permanently'}
+            onConfirm={handleDeleteAccount}
+            onCancel={() => !deleteBusy && setDeleteConfirmOpen(false)}
+          />
+        )}
 
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '12px 14px', borderRadius: 10, background: 'var(--accent-glow)', border: '1px solid var(--accent-border)' }}>
           <Shield size={14} color="var(--accent-light)" style={{ flexShrink: 0, marginTop: 1 }} />

@@ -65,6 +65,17 @@ export default function AdminDashboard() {
   const [retrainBusy, setRetrainBusy] = useState(false);
   const [retrainStatus, setRetrainStatus] = useState(null);
   const [retrainConfirmOpen, setRetrainConfirmOpen] = useState(false);
+  const [auditLog, setAuditLog] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(true);
+
+  const loadAuditLog = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const r = await axios.get(`${API}/admin/audit-log`, { params: { limit: 100 } });
+      setAuditLog(r.data.log || []);
+    } catch (_) { /* non-critical — section just shows empty */ }
+    setAuditLoading(false);
+  }, []);
 
   const loadUsers = useCallback(async (q) => {
     try {
@@ -94,7 +105,7 @@ export default function AdminDashboard() {
     } catch (e) { /* non-critical, just skip showing it */ }
   }, []);
 
-  useEffect(() => { load(rangeDays); loadRetrainStatus(); }, [load, loadRetrainStatus]);
+  useEffect(() => { load(rangeDays); loadRetrainStatus(); loadAuditLog(); }, [load, loadRetrainStatus, loadAuditLog]);
 
   // Re-fetch just the time-windowed stats when the range changes (after initial load)
   useEffect(() => {
@@ -118,6 +129,7 @@ export default function AdminDashboard() {
       setDeleteTarget(null);
       loadUsers(search);
       load(rangeDays);
+      loadAuditLog();
     } catch (e) {
       alert(e.response?.data?.error || 'Could not delete this user.');
     } finally { setBusyId(null); }
@@ -130,6 +142,7 @@ export default function AdminDashboard() {
       await axios.post(`${API}/admin/users/${blockTarget.id}/block`, { reason: blockReason || undefined });
       setBlockTarget(null); setBlockReason('');
       loadUsers(search);
+      loadAuditLog();
     } catch (e) {
       alert(e.response?.data?.error || 'Could not block this user.');
     } finally { setBusyId(null); }
@@ -140,6 +153,7 @@ export default function AdminDashboard() {
     try {
       await axios.post(`${API}/admin/users/${u.id}/unblock`);
       loadUsers(search);
+      loadAuditLog();
     } catch (e) {
       alert(e.response?.data?.error || 'Could not unblock this user.');
     } finally { setBusyId(null); }
@@ -181,6 +195,7 @@ export default function AdminDashboard() {
       const r = await axios.post(`${API}/admin/retrain`);
       alert(r.data.message || 'Retrain triggered.');
       setTimeout(loadRetrainStatus, 2000);
+      loadAuditLog();
     } catch (e) {
       alert(e.response?.data?.error || 'Could not trigger retraining.');
     } finally { setRetrainBusy(false); }
@@ -427,6 +442,48 @@ export default function AdminDashboard() {
                 {!users.length && (
                   <tr><td colSpan={6} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
                     {search ? `No users matching "${search}".` : 'No users yet.'}
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Admin audit log */}
+        <div className="card" style={{ marginTop: 18 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent-light)', marginBottom: 12 }}>
+            Admin Audit Log
+          </h3>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--bg-border)' }}>
+                  {['When', 'Admin', 'Action', 'Target', 'Details'].map(h => (
+                    <th key={h} style={{ textAlign: 'left', padding: '6px 10px', color: 'var(--text-muted)', fontSize: 10.5, textTransform: 'uppercase', letterSpacing: 0.4 }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {auditLog.map(entry => (
+                  <tr key={entry.id} style={{ borderBottom: '1px solid var(--bg-border)' }}>
+                    <td style={{ padding: '8px 10px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      {entry.created_at ? new Date(entry.created_at).toLocaleString() : '—'}
+                    </td>
+                    <td style={{ padding: '8px 10px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{entry.admin_email}</td>
+                    <td style={{ padding: '8px 10px' }}>
+                      <span className="badge badge-accent" style={{ textTransform: 'capitalize' }}>
+                        {(entry.action || '').replace('_', ' ')}
+                      </span>
+                    </td>
+                    <td style={{ padding: '8px 10px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{entry.target_email || '—'}</td>
+                    <td style={{ padding: '8px 10px', color: 'var(--text-muted)' }}>
+                      {entry.details?.reason ? `Reason: ${entry.details.reason}` : '—'}
+                    </td>
+                  </tr>
+                ))}
+                {!auditLoading && !auditLog.length && (
+                  <tr><td colSpan={5} style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No admin actions logged yet.
                   </td></tr>
                 )}
               </tbody>

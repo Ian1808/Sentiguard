@@ -437,6 +437,93 @@ def delete_user_account(user_id):
     supabase.table("users").delete().eq("id", user_id).execute()
 
 
+# ── Admin audit log ─────────────────────────────────────────────────────
+def log_admin_action(admin_email, action, target_user_id=None, target_email=None, details=None):
+    """Fire-and-forget audit entry. Never let a logging failure break the
+    admin action itself — swallow errors here, same pattern as
+    append_scan_result."""
+    try:
+        supabase.table("admin_audit_log").insert({
+            "admin_email": admin_email,
+            "action": action,
+            "target_user_id": target_user_id,
+            "target_email": target_email,
+            "details": details or {},
+        }).execute()
+    except Exception as e:
+        print(f"[AuditLog] Insert error: {e}")
+
+
+def get_audit_log(limit=100):
+    res = supabase.table("admin_audit_log").select("*") \
+        .order("created_at", desc=True).limit(limit).execute()
+    return res.data or []
+
+
+# ── Persisted VirusTotal URL cache ──────────────────────────────────────
+# Backs up app.py's in-memory _url_cache so results survive Render
+# restarts/sleep on the free tier. Keyed by sha256(url) rather than the
+# raw URL since URLs are unbounded length and Postgres b-tree primary
+# keys want a bounded key.
+def get_cached_url_result(url, max_age_hours=24):
+    url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    try:
+        res = supabase.table("url_reputation_cache").select("result, checked_at") \
+            .eq("url_hash", url_hash).execute()
+        if not res.data:
+            return None
+        row = res.data[0]
+        checked_at = datetime.fromisoformat(row["checked_at"].replace("Z", "+00:00"))
+        if (datetime.now(timezone.utc) - checked_at) > timedelta(hours=max_age_hours):
+            return None  # stale — let the caller re-check and overwrite
+        return row["result"]
+    except Exception as e:
+        print(f"[VTCache] Read error: {e}")
+        return None
+
+
+def set_cached_url_result(url, result):
+    url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    try:
+        supabase.table("url_reputation_cache").upsert({
+            "url_hash": url_hash,
+            "url": url,
+            "result": result,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }).execute()
+    except Exception as e:
+        print(f"[VTCache] Write error: {e}")
+
+
+# ── Weekly digest ────────────────────────────────────────────────────────
+def get_weekly_digest(user_id, days=7):
+    """Summary stats for 'what SentiGuard caught this week', used by the
+    dashboard digest card."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    res = supabase.table("scan_history").select("result, created_at") \
+        .eq("user_id", user_id).gte("created_at", since).execute()
+    rows = res.data or []
+    counts = {"HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    categories = {}
+    for r in rows:
+        result = r.get("result") or {}
+        level = result.get("risk_level")
+        if level in counts:
+            counts[level] += 1
+        cat = result.get("category")
+        if cat:
+            categories[cat] = categories.get(cat, 0) + 1
+    top_category = max(categories, key=categories.get) if categories else None
+    return {
+        "period_days": days,
+        "total_scanned": len(rows),
+        "high_risk": counts["HIGH"],
+        "medium_risk": counts["MEDIUM"],
+        "low_risk": counts["LOW"],
+        "top_category": top_category,
+    }
+
+
 # ── Scan history (replaces load_user_history / save_user_history) ─────
 def append_scan_result(user_id, result: dict):
     """Insert one scan result. Mirrors old append_scan_result's de-dupe-by-email_id

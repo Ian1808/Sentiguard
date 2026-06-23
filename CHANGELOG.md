@@ -4,6 +4,18 @@ All notable changes to SentiGuard, newest first.
 
 ---
 
+## v2.3
+
+- **Fixed CSRF protection actually working in production** — the double-submit-cookie pattern from v2.2 relied on frontend JS reading a cookie set by the backend, which silently breaks once frontend (Vercel) and backend (Render) are on separate domains: `document.cookie` can't read a cookie set by a cross-origin response. Every state-changing request (login, analyse, switch accounts, etc.) was failing `csrf_failed`. Backend now hands the token to the frontend via the JSON body (`/auth/csrf-token`, also echoed in `/auth/user`); frontend holds it in memory instead of reading a cookie. Added a full pytest regression suite for this specifically.
+- **Self-service account deletion** — previously only admins could permanently delete an account; users could only clear their scan history. New "Danger Zone" section in Settings, `POST /account/delete`.
+- **Admin audit log** — every block/unblock/delete/retrain-trigger action is now logged (admin, action, target, reason, timestamp) to a new `admin_audit_log` table and viewable in the admin dashboard.
+- **Persisted VirusTotal cache** — previously in-memory only, reset on every Render restart/sleep. Now backed by a Supabase `url_reputation_cache` table as a fallback, so cached results survive restarts.
+- **Rate limiting** — Flask-Limiter added; tighter limits on IMAP login (brute-force risk), guest login, and bulk-analyse (scripted abuse risk), generous default elsewhere.
+- **Weekly digest card** — new dashboard card showing "X emails scanned, Y high-risk threats caught this week," backed by a new `/digest` endpoint.
+- **"Click here" false-positive bias** — added legitimate training examples (shipping notifications, password resets, newsletters, receipts) that contain the exact phrase "click here," to reduce the model's tendency to flag any email containing it regardless of context. Requires a model retrain to take effect.
+- **Automated test suite (new)** — pytest suite covering CSRF flow (end-to-end against the real Flask app), AES encryption roundtrip, and ML preprocessing/prediction logic, including a regression test for the "click here" bias. Runs automatically on every push via a new GitHub Actions workflow.
+- **New Supabase migration** (`migration_add_audit_and_vt_cache.sql`) — must be run manually before deploying this version.
+
 ## v2.2
 
 - **Fixed a false claim on the login screen** — it said "No emails stored on our server," which wasn't true (scan results, including subject/sender/body excerpts, are stored in `scan_history`). Replaced with an accurate description.

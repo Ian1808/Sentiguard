@@ -12,6 +12,7 @@ import ExportModal from '../components/ExportModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import AboutPage from './AboutPage';
 import SettingsPage, { DEFAULT_SETTINGS } from './SettingsPage';
+import DigestCard from '../components/DigestCard';
 import AdminDashboard from './AdminDashboard';
 import { exportPDF } from '../utils/exportPDF';
 import { exportCSV } from '../utils/exportCSV';
@@ -778,9 +779,12 @@ export default function Dashboard({ user, setUser, mode, isAdmin }) {
           ) : view === 'settings' ? (
             <SettingsPage settings={settings} onChange={updateSettings} user={user} mode={mode}
               onClearCache={clearInboxCache} onClearHistory={() => setConfirmDialog('clearHistory')}
-              historyCount={scanHistory.length} />
+              historyCount={scanHistory.length} setUser={setUser} />
           ) : view === 'stats' ? (
-            <DashboardStats scanHistory={scanHistory} onDeleteItems={handleDeleteItems} />
+            <>
+              <DigestCard />
+              <DashboardStats scanHistory={scanHistory} onDeleteItems={handleDeleteItems} />
+            </>
           ) : (
             <>
               {/* Email list — hidden on mobile when viewing analysis */}

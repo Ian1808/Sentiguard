@@ -204,6 +204,36 @@ LEGIT_TEMPLATES = [
         f"Hi {random.choice(FIRST_NAMES)},\n\nThanks for registering! Click the button below to verify your "
         f"email and activate your account. It only takes a second.\n\nSee you inside,\nThe Team"
     ),
+    # Explicit "click here" examples in clearly legitimate contexts — the
+    # model was previously trained almost entirely on phishing examples of
+    # this exact phrase, so it scored ANY email containing it as suspicious
+    # regardless of context. These give the model real legit-side examples
+    # of the same wording. See ml/README.md "Known limitations" for context.
+    lambda: (
+        f"Your order #{random.randint(100000,999999)} has shipped",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nGood news — your order has shipped and is on its way! "
+        f"Click here to track your package: tracking is also available anytime from your order history.\n\n"
+        f"Estimated delivery: {DATE_DAY()}.\n\nThanks for shopping with us,\nOrder Support"
+    ),
+    lambda: (
+        f"Reset your password",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nWe received a request to reset your password. Click here to "
+        f"choose a new one. This link expires in 1 hour and was sent because someone (hopefully you) "
+        f"requested a password reset from the login page.\n\nIf you didn't request this, you can safely "
+        f"ignore this email — your password won't be changed.\n\nAccount Security"
+    ),
+    lambda: (
+        f"Your monthly newsletter is here",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nHere's what's new this month: product updates, community "
+        f"highlights, and upcoming events. Click here to read the full newsletter on our blog.\n\n"
+        f"Don't want these emails? Click here to unsubscribe anytime.\n\nThanks for reading,\nThe Team"
+    ),
+    lambda: (
+        f"Your receipt from {random.choice(['Coffee House','City Parking','Riverside Cinema'])}",
+        f"Hi {random.choice(FIRST_NAMES)},\n\nThanks for your purchase! Here's your digital receipt. "
+        f"Click here to view the full itemized receipt online, or download a PDF copy for your records.\n\n"
+        f"Questions about this charge? Click here to contact support.\n\nThanks,\nCustomer Service"
+    ),
 ]
 
 # ── SCAM / PHISHING TEMPLATES (urgency, credential harvesting, fake fees) ──
