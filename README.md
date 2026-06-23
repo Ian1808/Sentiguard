@@ -1,103 +1,122 @@
-# SentiGuard — Vercel + Supabase migration
+# SentiGuard
 
-This is your SentiGuard app restructured for:
-- **Frontend** → Vercel (static React build)
-- **Backend** → Railway or Render (Flask, unchanged in shape — still long-running, still uses threads for IMAP/Gmail/VirusTotal)
-- **Database** → Supabase Postgres (replaces the old `data/users/*.dat` files)
+AI-powered scam and phishing detection for email — Gmail, Outlook, and IMAP, with bilingual (English + Bahasa Malaysia) ML scam detection, multi-account management, an admin dashboard, and an automated, safety-gated model retraining pipeline.
 
-The Flask app itself is **not** rewritten as Vercel serverless functions. It still uses background threads (`ThreadPoolExecutor`) for parallel Gmail/IMAP/VirusTotal fetching, which doesn't fit Vercel's short-lived function model well. Railway/Render run it exactly like before, just talking to Supabase instead of local disk.
+See `CHANGELOG.md` for the full version history. This README covers architecture, setup, and deployment.
 
-## What changed vs your original code
+---
 
-| Before | Now |
-|---|---|
-| `data/users/<hash>.dat` files | `users` + `scan_history` tables in Supabase |
-| `session["credentials"]` holds raw Google tokens | Tokens stored encrypted in Supabase `users` table, looked up by `user_id` in session |
-| IMAP password stored in session only | Stored encrypted in Supabase, looked up by `user_id` |
-| Flask serves the React build (`serve_react`) | Removed — Vercel serves the frontend independently |
-| Frontend calls same-origin API | Frontend calls `REACT_APP_API_URL` (your Railway/Render URL), with `axios.defaults.withCredentials = true` for cross-origin cookies |
+## Architecture
 
-`ml_predictor.py` and the `.pkl` models are untouched — same ML logic, same files, just travel with the backend deploy.
+| Layer | Where | Why |
+|---|---|---|
+| Frontend | React (CRA), deployed on **Vercel** | Static SPA, fast CDN delivery |
+| Backend | Flask, deployed on **Render** (or Railway) | Long-running process — needed for background threads (parallel Gmail/IMAP/VirusTotal fetching), which doesn't fit Vercel's short-lived serverless model |
+| Database | **Supabase** (Postgres) | Replaces the original local file storage (`data/users/*.dat`) |
+| ML model | scikit-learn ensemble, bundled with the backend | TF-IDF + Logistic Regression + Complement Naive Bayes + LinearSVC; see `ml/README.md` |
 
-## 1. Set up Supabase
+The backend is intentionally **not** rewritten as Vercel serverless functions — it relies on `ThreadPoolExecutor` for parallel network calls (Gmail API, Microsoft Graph, IMAP, VirusTotal), which needs a persistent process, not short-lived functions. Keep frontend and backend on separate platforms as designed.
+
+---
+
+## Major architectural changes (read before deploying an update)
+
+These are changes big enough that they need explicit setup steps, not just a `git push`. Smaller fixes and features are in `CHANGELOG.md` — this section only covers things that **require action** when upgrading.
+
+### Database migration to Supabase
+Original app stored everything in local files (`data/users/*.dat`). Now uses Supabase Postgres exclusively. **Required:** run `supabase/schema.sql` once on a fresh project (see Setup below).
+
+### Multi-account support
+One person can link multiple Gmail/Outlook/IMAP accounts and switch between them without logging out. **Required if upgrading an existing deployment:** run `supabase/migration_add_multi_account.sql` (adds the `linked_accounts` table).
+
+### Account blocking (admin moderation)
+Admins can temporarily block an account instead of deleting it. Enforced server-side on every request via a Flask `before_request` hook — not just a UI flag. **Required if upgrading:** run `supabase/migration_add_blocking.sql` (adds `is_blocked`/`blocked_at`/`blocked_reason` columns).
+
+### Microsoft/Outlook OAuth support
+Microsoft retired plain-password IMAP login for consumer accounts, so Outlook/Hotmail/Live needed a real OAuth flow. **Required if upgrading:** run `supabase/migration_add_microsoft.sql`, and set up an Azure App Registration (see Setup below). Without it, the app still works for Gmail/IMAP/Guest — Outlook just shows a clear "not configured" message.
+
+### Admin dashboard
+Site-wide usage stats, user search, blocking/deletion, CSV export, and on-demand model retraining — visible only to emails listed in `ADMIN_EMAILS`. **No schema change**, but requires setting that env var (and optionally `GITHUB_REPO`/`GITHUB_TOKEN` for the retrain-trigger feature). Access is enforced server-side on every `/admin/*` request, not just hidden client-side.
+
+### Encryption upgrade (XOR → AES-128-CBC)
+Stored OAuth tokens and IMAP passwords were originally "encrypted" with XOR (trivially reversible), now use real AES-128-CBC with a fresh random IV per value. **No migration needed**, but tokens encrypted under the old scheme can't be decrypted under the new one — anyone logged in at the time of this upgrade just needs to log in again, which re-encrypts automatically.
+
+### ML model bias fix + Malay-language support + automated retraining
+The original model was trained almost entirely on 2001 Enron corporate email as the "legitimate" class (a real, diagnosed bias — see `ml/README.md` for the full writeup and before/after test results), and had zero Bahasa Malaysia training data. Both are fixed. A GitHub Actions workflow (`.github/workflows/retrain-model.yml`) now retrains weekly and **only deploys a new model if it passes a hard bias/accuracy safety gate** — a bad retrain never reaches production. **No action needed** unless you want the admin dashboard's manual retrain trigger, which needs `GITHUB_REPO`/`GITHUB_TOKEN`.
+
+### CSRF protection
+Added a double-submit-cookie CSRF scheme (session-bound token, mirrored in a JS-readable cookie, echoed back as a header on state-changing requests). **No migration needed**, but if you're running a custom frontend against this API (not the provided React app), it now needs to send the `X-CSRF-Token` header on POST/PUT/DELETE requests, matching the `csrf_token` cookie value.
+
+---
+
+## Setup
+
+### 1. Supabase
 
 1. Create a project at supabase.com.
-2. Open SQL Editor → New Query → paste the contents of `supabase/schema.sql` → Run.
-3. Go to Project Settings → API and copy:
-   - `Project URL` → `SUPABASE_URL`
-   - `service_role` key (NOT the anon key) → `SUPABASE_SERVICE_ROLE_KEY`
+2. SQL Editor → New Query → paste `supabase/schema.sql` → Run. This creates everything needed for a fresh install (users, scan_history, linked_accounts, blocking columns — all included already).
+3. Project Settings → API → copy:
+   - **Project URL** → `SUPABASE_URL`
+   - **service_role** key (not the anon/publishable key) → `SUPABASE_SERVICE_ROLE_KEY`
 
-The service role key bypasses Row Level Security and must only ever live in your backend's environment variables — never in the frontend.
+The service role key bypasses Row Level Security and must only ever live in backend environment variables — never in the frontend.
 
-## 1.5 (Optional but recommended) Set up Microsoft OAuth for Outlook/Hotmail/Live
+*(If you're upgrading an existing project instead of starting fresh, run the individual `migration_add_*.sql` files listed above instead of `schema.sql`.)*
 
-Microsoft retired plain password IMAP login for consumer Outlook accounts. To support Outlook/Hotmail/Live users, you need a Microsoft OAuth app:
+### 2. Microsoft OAuth (optional — needed for Outlook/Hotmail/Live)
 
-1. Go to portal.azure.com → **Azure Active Directory** (or "Microsoft Entra ID") → **App registrations** → **New registration**
-2. Name it (e.g. "SentiGuard"), choose **Accounts in any organizational directory and personal Microsoft accounts**
-3. Under **Redirect URI**, add a Web platform redirect:
-   ```
-   https://your-backend.onrender.com/oauth/microsoft/callback
-   ```
-4. After creation, go to **Certificates & secrets** → **New client secret** → copy the value immediately (it's hidden after you leave the page)
+1. portal.azure.com → **Azure Active Directory** (Microsoft Entra ID) → **App registrations** → **New registration**
+2. Choose **Accounts in any organizational directory and personal Microsoft accounts**
+3. Add a Web redirect URI: `https://your-backend.onrender.com/oauth/microsoft/callback`
+4. **Certificates & secrets** → New client secret → copy the value immediately (hidden after you leave the page)
 5. Copy the **Application (client) ID** from the Overview page
-6. Add to your backend env vars:
-   - `MS_CLIENT_ID` = the Application (client) ID
-   - `MS_CLIENT_SECRET` = the client secret value
-   - `MS_TENANT` = `common` (allows both personal and work/school accounts)
-7. Under **API permissions**, make sure `Mail.Read`, `User.Read`, and `offline_access` (Microsoft Graph, Delegated) are present — they're usually added by default for `offline_access`/`User.Read`; add `Mail.Read` manually if missing
+6. Set env vars: `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_TENANT=common`
+7. Under **API permissions**, ensure `Mail.Read`, `User.Read`, `offline_access` (Microsoft Graph, Delegated) are present
 
-If you're updating an **already-deployed** Supabase database, also run `supabase/migration_add_microsoft.sql` in the SQL Editor (adds the new token columns without touching existing data).
-
-Without these env vars set, the app still works fine for Gmail/IMAP/Guest — Outlook just shows a clear "not configured" message instead of crashing.
-
-## 2. Deploy the backend (Railway example)
+### 3. Deploy the backend (Render)
 
 1. Push this repo to GitHub.
-2. railway.app → New Project → Deploy from GitHub → select the repo, set the root directory to `backend/`.
-3. Railway auto-detects Python. Set the start command:
-   ```
-   gunicorn --bind 0.0.0.0:$PORT app:app
-   ```
-4. Add environment variables (copy from `backend/.env.example`):
-   - `SECRET_KEY` (generate one: `python -c "import secrets; print(secrets.token_hex(32))"`)
-   - `FLASK_ENV=production`
-   - `FRONTEND_URL` (you'll fill this in after step 3, once you have the Vercel URL)
-   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
-   - `VIRUSTOTAL_API_KEY`
-   - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`
-5. Deploy. Note the generated URL, e.g. `https://sentiguard-backend.up.railway.app`.
+2. render.com → New → Web Service → connect the repo, root directory `backend/`
+3. Build command: `pip install -r requirements.txt`
+4. Start command: `gunicorn --bind 0.0.0.0:$PORT app:app`
+5. Add environment variables — see the full list below
+6. Deploy. Note the generated URL.
 
-(Render works the same way — "Web Service" instead of a Railway project, same start command and env vars.)
+### 4. Deploy the frontend (Vercel)
 
-## 3. Deploy the frontend (Vercel)
+1. vercel.com → New Project → import the same repo → root directory `frontend/`
+2. Framework preset: Create React App (auto-detected)
+3. Environment variable: `REACT_APP_API_URL` = your Render backend URL (no trailing slash)
+4. Deploy.
 
-1. vercel.com → New Project → import the same GitHub repo → set root directory to `frontend/`.
-2. Framework preset: Create React App (auto-detected).
-3. Add environment variable:
-   - `REACT_APP_API_URL` = your Railway/Render backend URL from step 2 (no trailing slash)
-4. Deploy. Note the generated URL, e.g. `https://sentiguard.vercel.app`.
+### 5. Wire them together
 
-## 4. Wire the two together
+1. Back in Render, set `FRONTEND_URL` to your real Vercel URL, redeploy
+2. Google Cloud Console → Credentials → your OAuth client → Authorized redirect URIs → add `https://your-backend.onrender.com/oauth/callback`
+3. If using Microsoft login, confirm the Azure redirect URI matches exactly
 
-1. Back in Railway/Render, set `FRONTEND_URL` to your Vercel URL and redeploy (or just restart — Flask reads it at startup for CORS).
-2. If you'll use Vercel preview deployments too, add their pattern to `EXTRA_CORS_ORIGINS` (comma-separated, no trailing slash), e.g.:
-   ```
-   EXTRA_CORS_ORIGINS=https://sentiguard-git-feature-branch.vercel.app
-   ```
-3. In Google Cloud Console → Credentials → your OAuth client → Authorized redirect URIs, add:
-   ```
-   https://your-backend.up.railway.app/oauth/callback
-   ```
-   (Remove the old localhost one once you're done testing, or keep both.)
-4. If using Microsoft login, double check the Azure App registration's redirect URI matches your actual deployed backend URL exactly (`/oauth/microsoft/callback`).
+### Environment variables (backend)
 
-## 5. Test end to end
+| Variable | Required? | Purpose |
+|---|---|---|
+| `SECRET_KEY` | Yes | Flask session signing + encryption key derivation |
+| `FLASK_ENV` | Yes | Set to `production` |
+| `FRONTEND_URL` | Yes | Your Vercel URL, for CORS + OAuth redirects |
+| `EXTRA_CORS_ORIGINS` | No | Comma-separated extra allowed origins (e.g. preview deployments) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Yes | Gmail OAuth |
+| `VIRUSTOTAL_API_KEY` | Yes | URL threat scanning |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Yes | Database |
+| `MS_CLIENT_ID` / `MS_CLIENT_SECRET` / `MS_TENANT` | No | Microsoft/Outlook OAuth — app works without it, Outlook just won't be available |
+| `ADMIN_EMAILS` | No | Comma-separated emails granted admin dashboard access |
+| `GITHUB_REPO` / `GITHUB_TOKEN` | No | Lets the admin dashboard trigger model retraining on demand |
 
-- Visit your Vercel URL → "Sign in with Google" should redirect to Google, then back to `/dashboard` on your Vercel domain, with the session cookie set for the Railway domain.
-- Try IMAP login with a non-Gmail account.
-- Run a scan, then check Supabase → Table Editor → `scan_history` to confirm rows are landing there.
-- Check `users` table — Google/IMAP credentials should appear as long encrypted strings, not plaintext.
+### Environment variables (frontend)
+
+| Variable | Required? | Purpose |
+|---|---|---|
+| `REACT_APP_API_URL` | Yes | Your backend's URL |
+
+---
 
 ## Local development
 
@@ -117,25 +136,22 @@ npm install
 npm start
 ```
 
-## Notes / things to double check before going live
+---
 
-- **Cookie domain**: Railway/Render and Vercel are different domains, so this relies on third-party cookies (`SameSite=None; Secure`) working in the browser. Most browsers still allow this for a direct user-initiated flow, but Safari/Firefox are tightening third-party cookie rules over time. If you hit login issues, the longer-term fix is switching to a JWT-in-localStorage or Supabase Auth session model instead of Flask cookies — happy to do that next if it becomes a problem.
-## Admin dashboard
+## Testing end to end after a deploy
 
-Set `ADMIN_EMAILS` (comma-separated, case-insensitive) in your Render backend env vars to grant access to site-wide usage stats: total users, total scans, risk distribution across everyone, login-method breakdown, current model accuracy, and recent signups.
+- Visit your Vercel URL → "Sign in with Google" should redirect to Google, then land back on `/dashboard`
+- Try IMAP login with a non-Gmail account
+- Run a scan → check Supabase Table Editor → `scan_history` for the new row
+- Check the `users` table — credentials should appear as long encrypted strings, never plaintext
+- If you set `ADMIN_EMAILS`, confirm the Admin tab appears for that account and disappears for others
 
-- Leave it empty/unset and the admin dashboard simply doesn't exist for anyone — no tab appears, and `/admin/*` routes return 403 regardless.
-- Access is checked server-side on every admin request (matching the logged-in session's email against the list), not just hidden client-side — so this is a real access control, not just a UI toggle.
-- No schema change needed; it aggregates your existing `users` and `scan_history` tables directly.
+---
 
-## v2.1: Multi-account support
+## Known limitations / things to watch
 
-This version adds the ability to link multiple Gmail/Outlook/IMAP accounts under one person and switch between them from Settings, without logging out.
-
-**If you're upgrading an already-deployed database**, run `supabase/migration_add_multi_account.sql` in the SQL Editor — adds the `linked_accounts` table without touching existing data. No new env vars or other deploy steps needed; this is otherwise a normal frontend+backend push.
-
-## Security notes
-
-- **Encryption:** Google/Microsoft/IMAP credentials are encrypted at rest using AES-128-CBC (see `backend/supabase_store.py`) before being stored in Supabase. Each value gets a fresh random IV. If you're upgrading from an earlier version of this codebase that used the old XOR scheme, existing stored tokens won't decrypt under the new scheme — affected users just need to log in again, which re-encrypts automatically. No data migration needed.
-- **`.pkl` model size**: your `ml/models` folder is ~20MB. That's fine for Railway/Render (no hard limit), just flagging it's not nothing.
-- **Old `data/` folder**: no longer used. Once you've confirmed Supabase has your data, you can delete it from this deploy (kept out of this restructured copy already).
+- **Cross-site cookies**: Render and Vercel are different domains, so login relies on third-party cookies (`SameSite=None; Secure`). Most browsers allow this for direct user-initiated flows, but browser policy here continues to tighten. If login issues appear, the longer-term fix is a token-based session model instead of cookies.
+- **Render free tier sleeps** after ~15 minutes idle — first request after that takes 30-60 seconds.
+- **`.pkl` model size** is ~20MB, bundled with the backend deploy — fine for Render, just not nothing.
+- **VirusTotal cache is in-memory** and resets on every backend restart/sleep — not yet persisted to the database.
+- See `ml/README.md` for ML-specific limitations (the "click here" false-positive tendency, synthetic vs. real Malay scam data, etc.)
