@@ -328,6 +328,47 @@ export default function AdminDashboard() {
               />
             </div>
           )}
+
+          {systemStatus?.ml_model?.eval_report && (
+            <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--bg-border)' }}>
+              <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                Model Evaluation (held-out test set, n={systemStatus.ml_model.eval_report.test_set_size})
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10, marginBottom: 10 }}>
+                {[
+                  { label: 'Accuracy', value: systemStatus.ml_model.eval_report.overall?.accuracy },
+                  { label: 'Precision', value: systemStatus.ml_model.eval_report.overall?.precision },
+                  { label: 'Recall', value: systemStatus.ml_model.eval_report.overall?.recall },
+                  { label: 'F1 Score', value: systemStatus.ml_model.eval_report.overall?.f1 },
+                ].map(m => (
+                  <div key={m.label} style={{ padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)' }}>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{m.label}</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {m.value != null ? `${(m.value * 100).toFixed(1)}%` : '—'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {systemStatus.ml_model.eval_report.by_language && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                  {Object.entries(systemStatus.ml_model.eval_report.by_language).map(([lang, m]) => (
+                    <div key={lang} style={{ flex: '1 1 140px', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)' }}>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{lang} (n={m.count})</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{(m.accuracy * 100).toFixed(1)}% acc</div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>P={m.precision.toFixed(2)} R={m.recall.toFixed(2)} F1={m.f1.toFixed(2)}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Sanity check: {systemStatus.ml_model.eval_report.sanity_check?.passed}/{systemStatus.ml_model.eval_report.sanity_check?.total} passed
+                {systemStatus.ml_model.eval_report.cross_validation && (
+                  <> · CV accuracy {(systemStatus.ml_model.eval_report.cross_validation.accuracy_mean * 100).toFixed(1)}%
+                  {' '}±{(systemStatus.ml_model.eval_report.cross_validation.accuracy_std * 100).toFixed(1)}pp</>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Time range selector */}

@@ -15,7 +15,7 @@ This is the guardrail that prevents an automated pipeline from quietly
 re-introducing the kind of bias this project already hit once (the
 Enron-vs-generic-spam problem) without a human noticing.
 """
-import os, sys, re, pickle
+import os, sys, re, pickle, json
 import pandas as pd
 from sanity_checks import SANITY_CHECKS
 
@@ -85,6 +85,26 @@ def main():
     pass_rate, ensemble_acc = run_sanity_check(new_path)
     print(f"  Sanity check pass rate: {pass_rate*100:.1f}% (minimum required: {MIN_SANITY_PASS_RATE*100:.0f}%)")
     print(f"  Held-out ensemble accuracy: {ensemble_acc*100:.2f}% (minimum required: {MIN_ENSEMBLE_ACC*100:.0f}%)")
+
+    # Per-language breakdown (informational only, not a hard gate yet) —
+    # an aggregate accuracy number can hide one language performing much
+    # worse than the other, exactly the kind of hidden bias this project
+    # has hit before (see module docstring re: Enron-vs-spam).
+    report_path = os.path.join(MODELS_DIR, "eval_report.json")
+    if os.path.exists(report_path):
+        try:
+            with open(report_path) as f:
+                report = json.load(f)
+            by_lang = report.get("by_language", {})
+            if by_lang:
+                print("  Per-language breakdown (informational, not a hard gate yet):")
+                for lang_code, m in by_lang.items():
+                    print(f"    {lang_code.upper()}: n={m['count']:,}  acc={m['accuracy']*100:.2f}%  "
+                          f"precision={m['precision']:.3f}  recall={m['recall']:.3f}  f1={m['f1']:.3f}")
+        except Exception as e:
+            print(f"  (Could not read eval_report.json for per-language breakdown: {e})")
+    else:
+        print("  No eval_report.json found — per-language breakdown unavailable (older training run?).")
 
     failures = []
     if pass_rate < MIN_SANITY_PASS_RATE:

@@ -4,6 +4,14 @@ All notable changes to SentiGuard, newest first.
 
 ---
 
+## v2.5
+
+- **Model evaluation infrastructure** — `train_email_model.py` now tags every training example with its language (`en`/`ms`) and source corpus, and computes real precision/recall/F1/confusion-matrix metrics broken down **by language and by source**, not just one aggregate accuracy number. Written to `ml/models/eval_report.json` on every training run.
+- This surfaces in the admin dashboard's System Status section: accuracy/precision/recall/F1, per-language breakdown (catches exactly the kind of hidden bias this project hit before with Enron-vs-spam), and sanity-check/cross-validation results — not just a single accuracy float.
+- `validate_model.py` now prints the per-language breakdown in CI logs (informational only this round, not yet a hard gate — a sensible next step once there's a baseline to compare against).
+- Fixed a latent dtype bug in the training script: if optional sources (CEAS_08/Enron) are absent, `pd.concat` with their empty placeholder frames could silently turn the label column into `object` dtype, which sklearn rejects with a cryptic "Unknown label type" error. Now explicitly cast to `int` after concatenation.
+- **Note:** this round is measurement infrastructure only — no model architecture or feature changes yet. The real corpora (Nazario/Nigerian Fraud/CEAS_08/Enron) aren't in every environment this was developed in, so actual production accuracy numbers need a real training run with those files present; the admin dashboard will display them automatically once that's done. Next planned step: feed structural/metadata features (URL count, sender trust, etc.) into the model itself instead of only using them as post-hoc display rules — expected to be the biggest accuracy lever available.
+
 ## v2.4
 
 - **Attachment scanning (heuristic)** — emails are now checked for dangerous attachment types: executables/scripts (`.exe`, `.js`, `.vbs`, etc.), macro-enabled Office documents, and the classic double-extension disguise trick (e.g. `invoice.pdf.exe`). Works across Gmail, Outlook, and IMAP. This is filename/MIME-type heuristic detection only — it does not scan file contents for actual malware; that would need VirusTotal file uploads or a dedicated AV engine, a deliberate scope decision for now.

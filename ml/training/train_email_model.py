@@ -97,6 +97,8 @@ df_naz['text'] = df_naz['subject'].fillna('') + ' ' + df_naz['body'].fillna('')
 df_naz['clean'] = df_naz['text'].apply(preprocess)
 df_naz = df_naz[df_naz['clean'].str.len() > 20][['clean']].copy()
 df_naz['label'] = 1
+df_naz['lang'] = 'en'
+df_naz['source'] = 'nazario'
 print(f"Nazario (real phishing):       {len(df_naz):,} rows")
 
 # ── Source 2: Nigerian Fraud (real 419 scam) ───────────────────
@@ -105,6 +107,8 @@ df_nig['text'] = df_nig['subject'].fillna('') + ' ' + df_nig['body'].fillna('')
 df_nig['clean'] = df_nig['text'].apply(preprocess)
 df_nig = df_nig[df_nig['clean'].str.len() > 20][['clean']].copy()
 df_nig['label'] = 1
+df_nig['lang'] = 'en'
+df_nig['source'] = 'nigerian_fraud'
 print(f"Nigerian Fraud (real scam):    {len(df_nig):,} rows")
 
 # ── Source 3: CEAS_08 — capped, both classes are dated/noisy ───
@@ -116,9 +120,11 @@ if df_ceas is not None:
     df_ceas = df_ceas[df_ceas['clean'].str.len() > 20][['clean', 'label']].copy()
     df_ceas_0 = df_ceas[df_ceas.label == 0].sample(min(CEAS_CAP, (df_ceas.label==0).sum()), random_state=42)
     df_ceas_1 = df_ceas[df_ceas.label == 1].sample(min(CEAS_CAP, (df_ceas.label==1).sum()), random_state=42)
+    df_ceas_0['lang'] = df_ceas_1['lang'] = 'en'
+    df_ceas_0['source'] = 'ceas_08'; df_ceas_1['source'] = 'ceas_08'
     print(f"CEAS_08 (capped, supplementary): legit={len(df_ceas_0):,} phish/spam={len(df_ceas_1):,}")
 else:
-    df_ceas_0 = df_ceas_1 = pd.DataFrame(columns=['clean','label'])
+    df_ceas_0 = df_ceas_1 = pd.DataFrame(columns=['clean','label','lang','source'])
 
 # ── Source 4: Enron — capped, legit-business-tone ONLY (its "1" class
 #    is actually injected commercial spam, not phishing — exclude it) ──
@@ -131,29 +137,33 @@ if df_enron is not None:
     df_enron_legit = df_enron[df_enron.label == 0][['clean']].copy()
     df_enron_legit = df_enron_legit.sample(min(ENRON_CAP, len(df_enron_legit)), random_state=42)
     df_enron_legit['label'] = 0
+    df_enron_legit['lang'] = 'en'
+    df_enron_legit['source'] = 'enron'
     print(f"Enron (capped, legit-tone ONLY — its 'phish' label is just spam, excluded): {len(df_enron_legit):,} rows")
 else:
-    df_enron_legit = pd.DataFrame(columns=['clean','label'])
+    df_enron_legit = pd.DataFrame(columns=['clean','label','lang','source'])
 
 # ── Source 5 & 6: synthetic, full-structure, varied modern emails ──
-def load_synth(name, label):
+def load_synth(name, label, lang, source):
     df = load_csv(name)
     df['text'] = df['subject'].fillna('') + ' ' + df['body'].fillna('')
     df['clean'] = df['text'].apply(preprocess)
     df = df[df['clean'].str.len() > 20][['clean']].copy()
     df['label'] = label
+    df['lang'] = lang
+    df['source'] = source
     return df
 
-df_synth_legit = load_synth("synthetic_legit.csv", 0)
-df_synth_scam  = load_synth("synthetic_scam.csv", 1)
+df_synth_legit = load_synth("synthetic_legit.csv", 0, 'en', 'synthetic_legit')
+df_synth_scam  = load_synth("synthetic_scam.csv", 1, 'en', 'synthetic_scam')
 print(f"Synthetic legit (modern, full emails):  {len(df_synth_legit):,} rows")
 print(f"Synthetic scam (modern, full emails):   {len(df_synth_scam):,} rows")
 
 # ── Source 7 & 8: Malay-language synthetic emails — the model previously
 #    had ZERO Bahasa Malaysia training data, so Malay-written scams got no
 #    real signal from the model beyond stray English/URL tokens. ─────────
-df_synth_legit_ms = load_synth("synthetic_legit_ms.csv", 0)
-df_synth_scam_ms  = load_synth("synthetic_scam_ms.csv", 1)
+df_synth_legit_ms = load_synth("synthetic_legit_ms.csv", 0, 'ms', 'synthetic_legit_ms')
+df_synth_scam_ms  = load_synth("synthetic_scam_ms.csv", 1, 'ms', 'synthetic_scam_ms')
 print(f"Synthetic legit (Malay):                 {len(df_synth_legit_ms):,} rows")
 print(f"Synthetic scam (Malay):                  {len(df_synth_scam_ms):,} rows")
 
@@ -171,13 +181,22 @@ df_all = pd.concat([
   + [df_synth_legit_ms] * SYNTH_REPEAT + [df_synth_scam_ms] * SYNTH_REPEAT
 ).sample(frac=1, random_state=42).reset_index(drop=True)
 
-df_all = df_all.drop_duplicates(subset=['clean'])
+df_all = df_all.drop_duplicates(subset=['clean']).reset_index(drop=True)
+df_all['label'] = df_all['label'].astype(int)  # pd.concat with an empty
+# placeholder frame (when optional CEAS/Enron sources are absent) can
+# silently leave this as object dtype, which sklearn then rejects with
+# a cryptic "Unknown label type: unknown" — cheap to guard against.
 
 print(f"\nCombined (after dedup): {len(df_all):,} | "
       f"Legit={int((df_all.label==0).sum()):,} | Scam/Phish={int((df_all.label==1).sum()):,}")
+print(f"By language — EN={int((df_all.lang=='en').sum()):,} | MS={int((df_all.lang=='ms').sum()):,}")
 
 X, y = df_all['clean'], df_all['label']
-Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.15, random_state=42, stratify=y)
+idx_tr, idx_te = train_test_split(df_all.index, test_size=0.15, random_state=42, stratify=y)
+Xtr, Xte = X.loc[idx_tr], X.loc[idx_te]
+ytr, yte = y.loc[idx_tr], y.loc[idx_te]
+lang_te   = df_all.loc[idx_te, 'lang']
+source_te = df_all.loc[idx_te, 'source']
 
 # ── TF-IDF ────────────────────────────────────────────────────
 tfidf = TfidfVectorizer(max_features=30000, ngram_range=(1,3), sublinear_tf=True,
@@ -203,6 +222,10 @@ svc.fit(Xtr_v, ytr)
 print(f"  SVC: {accuracy_score(yte, svc.predict(Xte_v))*100:.2f}%")
 
 # ── Ensemble ──────────────────────────────────────────────────
+import json
+from datetime import datetime, timezone
+from sklearn.metrics import precision_score, recall_score, f1_score
+
 ens_prob = 0.50*lr.predict_proba(Xte_v) + 0.25*cnb.predict_proba(Xte_v) + 0.25*svc.predict_proba(Xte_v)
 ens_pred = (ens_prob[:,1] >= 0.5).astype(int)
 ens_acc  = accuracy_score(yte, ens_pred)
@@ -210,6 +233,46 @@ cm = confusion_matrix(yte, ens_pred)
 print(f"\nEnsemble Accuracy: {ens_acc*100:.2f}% (n={len(yte):,})")
 print(classification_report(yte, ens_pred, target_names=['Legit','Scam/Phish']))
 print(f"TN={cm[0][0]:,} FP={cm[0][1]:,} | FN={cm[1][0]:,} TP={cm[1][1]:,}")
+
+def _class_metrics(y_true, y_pred):
+    cm_ = confusion_matrix(y_true, y_pred, labels=[0, 1])
+    return {
+        "count": int(len(y_true)),
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+        "confusion_matrix": {"tn": int(cm_[0][0]), "fp": int(cm_[0][1]),
+                             "fn": int(cm_[1][0]), "tp": int(cm_[1][1])},
+    }
+
+overall_metrics = _class_metrics(yte, ens_pred)
+
+# Per-language breakdown on the SAME held-out test set — this is the
+# actual point of tagging lang/source earlier: an aggregate accuracy
+# number can hide one language performing much worse than the other
+# (this project has hit exactly this kind of hidden-bias problem before
+# with the Enron-vs-spam issue — see module docstring).
+by_language = {}
+for lang_code in sorted(lang_te.unique()):
+    mask = (lang_te == lang_code).values
+    if mask.sum() == 0:
+        continue
+    by_language[lang_code] = _class_metrics(yte[mask], ens_pred[mask])
+
+print("\n--- Per-language breakdown (held-out test set) ---")
+for lang_code, m in by_language.items():
+    print(f"  {lang_code.upper()}: n={m['count']:,}  acc={m['accuracy']*100:.2f}%  "
+          f"precision={m['precision']:.3f}  recall={m['recall']:.3f}  f1={m['f1']:.3f}")
+
+# Per-source breakdown too — helps spot if a specific corpus (e.g. the
+# dated Enron/CEAS sources) is dragging accuracy down disproportionately.
+by_source = {}
+for src in sorted(source_te.unique()):
+    mask = (source_te == src).values
+    if mask.sum() == 0:
+        continue
+    by_source[src] = _class_metrics(yte[mask], ens_pred[mask])
 
 # ── Cross-validation ──────────────────────────────────────────
 pipe_lr = Pipeline([
@@ -236,7 +299,34 @@ for (text, expected), prob in zip(sanity_checks, sc_prob[:,1]):
     correct += ok
     flag = "OK" if ok else "MISCLASSIFIED"
     print(f"  [{flag:13}] p_scam={prob:.2f}  pred={pred:5}  expected={'SCAM' if expected else 'LEGIT':5}  — {text[:60]}")
-print(f"\nSanity check pass rate: {correct}/{len(sanity_checks)} ({100*correct/len(sanity_checks):.0f}%)")
+sanity_pass_rate = correct/len(sanity_checks)
+print(f"\nSanity check pass rate: {correct}/{len(sanity_checks)} ({100*sanity_pass_rate:.0f}%)")
+
+# ── Persist a full evaluation report — this is what the admin dashboard
+#    reads to show real metrics instead of a single accuracy float, and
+#    what a human reviews before trusting an automated retrain. ────────
+eval_report = {
+    "trained_at": datetime.now(timezone.utc).isoformat(),
+    "test_set_size": int(len(yte)),
+    "training_set_size": int(len(ytr)),
+    "data_source_counts": {
+        src: int((df_all['source'] == src).sum()) for src in sorted(df_all['source'].unique())
+    },
+    "overall": overall_metrics,
+    "by_language": by_language,
+    "by_source": by_source,
+    "cross_validation": {
+        "accuracy_mean": float(cvac.mean()), "accuracy_std": float(cvac.std()),
+        "f1_mean": float(cvf1.mean()), "f1_std": float(cvf1.std()),
+    },
+    "sanity_check": {
+        "pass_rate": sanity_pass_rate,
+        "passed": int(correct), "total": len(sanity_checks),
+    },
+}
+with open(os.path.join(MODELS_DIR, "eval_report.json"), "w") as f:
+    json.dump(eval_report, f, indent=2)
+print(f"\nEvaluation report written to {os.path.join(MODELS_DIR, 'eval_report.json')}")
 
 # ── Save ──────────────────────────────────────────────────────
 pipe_lr.fit(X, y)

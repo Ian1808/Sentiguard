@@ -1672,6 +1672,7 @@ def admin_system_status():
             "loaded": ml_predictor.MODEL_INFO.get("trained_at") is not None or True,
             "ensemble_accuracy": ml_predictor.MODEL_INFO.get("ensemble_acc"),
             "trained_at": ml_predictor.MODEL_INFO.get("trained_at"),
+            "eval_report": ml_predictor.MODEL_INFO.get("eval_report"),
         },
         "retrain_pipeline": {
             "configured": retrain_configured,

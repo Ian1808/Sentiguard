@@ -39,6 +39,18 @@ try:
         _ensemble       = True
         MODEL_INFO["ensemble_acc"] = _ens.get("ensemble_acc")
         MODEL_INFO["trained_at"] = datetime.fromtimestamp(os.path.getmtime(_ensemble_path)).isoformat()
+
+        # Full evaluation report (precision/recall/F1, per-language and
+        # per-source breakdown, cross-validation, sanity check) — written
+        # by train_email_model.py. Optional: older models trained before
+        # this existed simply won't have one, which is fine, the admin
+        # status page falls back to just the accuracy float in that case.
+        try:
+            with open(os.path.join(MODELS_DIR, "eval_report.json")) as _ef:
+                MODEL_INFO["eval_report"] = json.load(_ef)
+        except FileNotFoundError:
+            MODEL_INFO["eval_report"] = None
+
         print("[ML] Ensemble model loaded (LR + CNB + SVC)")
 except Exception as e:
     print(f"[ML] Ensemble not found, using single model: {e}")
