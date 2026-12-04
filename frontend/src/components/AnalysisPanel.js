@@ -315,16 +315,16 @@ export default function AnalysisPanel({ email, analysis, analysing, error }) {
               {ml.score_breakdown.has_urls && (
                 <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', fontSize:11 }}>
                   <div style={{ display:'flex', alignItems:'center', gap:6 }}>
-                    <span style={{ width:8, height:8, borderRadius:'50%', background:'#818cf8', display:'inline-block', flexShrink:0 }}/>
+                    <span style={{ width:8, height:8, borderRadius:'50%', background:'#2dd4bf', display:'inline-block', flexShrink:0 }}/>
                     <span style={{ color:'var(--text-muted)' }}>
                       URL ML score&nbsp;
-                      <span style={{ color:'#a5b4fc', fontWeight:600 }}>{ml.score_breakdown.url_score}%</span>
+                      <span style={{ color:'#5eead4', fontWeight:600 }}>{ml.score_breakdown.url_score}%</span>
                       &nbsp;×&nbsp;
-                      <span style={{ color:'#a5b4fc', fontWeight:600 }}>{ml.score_breakdown.url_weight}%</span>
+                      <span style={{ color:'#5eead4', fontWeight:600 }}>{ml.score_breakdown.url_weight}%</span>
                       &nbsp;weight
                     </span>
                   </div>
-                  <span style={{ color:'#a5b4fc', fontWeight:700, fontFamily:'monospace' }}>
+                  <span style={{ color:'#5eead4', fontWeight:700, fontFamily:'monospace' }}>
                     = {ml.score_breakdown.url_contribution}
                   </span>
                 </div>

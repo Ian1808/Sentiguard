@@ -53,13 +53,13 @@ export default function AboutPage() {
         {/* Hero */}
         <div style={{ textAlign: 'center', marginBottom: 30, paddingTop: 4 }}>
           <div style={{
-            width: 70, height: 70, borderRadius: 18, background: '#1e1b4b',
+            width: 70, height: 70, borderRadius: 18, background: '#131c2e',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            margin: '0 auto 14px', boxShadow: '0 0 0 1px rgba(99,102,241,0.4)'
+            margin: '0 auto 14px', boxShadow: '0 0 0 1px rgba(45,212,191,0.35)'
           }}>
             <svg width="42" height="42" viewBox="0 0 44 44" fill="none">
-              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#4f46e5" opacity="0.18" />
-              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#818cf8" strokeWidth="1.6" />
+              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#2dd4bf" opacity="0.18" />
+              <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#2dd4bf" strokeWidth="1.6" />
               <path d="M14.5 21.5 L20 27 L30.5 14.5" stroke="#34d399" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
             </svg>
           </div>
@@ -108,7 +108,7 @@ export default function AboutPage() {
                 desc: 'Ensemble (LR+CNB+SVC) for emails; Random Forest for URLs across 3 datasets with 100k+ emails and 651k URLs.'
               },
               {
-                icon: <Globe size={13} color="#818cf8" />, title: 'Multi-Provider Inbox Scanning',
+                icon: <Globe size={13} color="#5eead4" />, title: 'Multi-Provider Inbox Scanning',
                 desc: 'Gmail OAuth, Microsoft OAuth (Outlook/Hotmail/Live), IMAP (any provider) and Guest modes. Mobile-responsive with customisable security dashboard.'
               },
               {
@@ -196,7 +196,7 @@ export default function AboutPage() {
                   badge: '98.93% ensemble accuracy',
                 },
                 {
-                  icon: <Link size={14} color="#818cf8" />,
+                  icon: <Link size={14} color="#5eead4" />,
                   title: 'URL Phishing Classifier',
                   rows: [
                     ['Algorithm', 'Random Forest (300 trees, max_depth=12)'],
@@ -236,7 +236,7 @@ export default function AboutPage() {
               <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
                 {[
                   { val: '13,800', label: 'Total training emails', color: 'var(--accent-light)' },
-                  { val: '651,191', label: 'URL samples available', color: '#818cf8' },
+                  { val: '651,191', label: 'URL samples available', color: '#5eead4' },
                   { val: '2', label: 'Languages (English + Malay)', color: 'var(--green)' },
                 ].map((s, i) => (
                   <div key={i} style={{ flex: 1, minWidth: 100, background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', borderRadius: 10, padding: '10px 14px', textAlign: 'center' }}>
@@ -256,8 +256,8 @@ export default function AboutPage() {
                   },
                   {
                     name: 'Enron + CEAS_08 (Kaggle)', badge: 'Email Model — Capped, supplementary',
-                    bc: '#a5b4fc', bb: 'rgba(129,140,248,0.12)', bbd: 'rgba(129,140,248,0.3)',
-                    hb: 'rgba(129,140,248,0.07)', hbd: 'rgba(129,140,248,0.2)', nc: '#a5b4fc',
+                    bc: '#5eead4', bb: 'rgba(45,212,191,0.12)', bbd: 'rgba(45,212,191,0.3)',
+                    hb: 'rgba(45,212,191,0.07)', hbd: 'rgba(45,212,191,0.2)', nc: '#5eead4',
                     items: [['Enron used as', 'legit-tone only (its "phish" label is injected spam, excluded)'], ['Cap', '3,000 rows each, capped'], ['Why capped', 'v1 trained "legit" almost entirely on this 2001 corporate jargon — now a minority supplementary signal, not the backbone']],
                     desc: 'Bias root cause from v1: see ml/README.md for the full diagnosis and before/after test results.',
                   },

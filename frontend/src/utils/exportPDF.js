@@ -108,7 +108,7 @@ export function exportPDF(scanHistory, user, options = {}) {
         categoryCounts[c] = (categoryCounts[c] || 0) + 1;
       });
       const catColors = { Legitimate: '#22c55e', Spam: '#f59e0b', Phishing: '#ef4444', Scam: '#dc2626', Suspicious: '#f97316', Unknown: '#9ca3af' };
-      const catData = Object.entries(categoryCounts).map(([label, value]) => ({ label, value, color: catColors[label] || '#6366f1' }));
+      const catData = Object.entries(categoryCounts).map(([label, value]) => ({ label, value, color: catColors[label] || '#0d9488' }));
       blocks.push(`<div><h3 style="font-size:13px;font-weight:700;color:#374151;margin-bottom:10px;">Category Breakdown</h3>${generateBarChartSVG(catData)}</div>`);
     }
     chartsHtml = `
@@ -147,17 +147,17 @@ export function exportPDF(scanHistory, user, options = {}) {
 <body style="padding:40px;">
 
   <!-- Header -->
-  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;padding-bottom:20px;border-bottom:3px solid #4f46e5;">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;padding-bottom:20px;border-bottom:3px solid #0d9488;">
     <div>
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:4px;">
-  <div style="width:42px;height:42px;background:#1e1b4b;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+  <div style="width:42px;height:42px;background:#0f172a;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
     <svg width="26" height="26" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#4f46e5" opacity="0.18"/>
-      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#818cf8" stroke-width="1.6"/>
+      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#2dd4bf" opacity="0.18"/>
+      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#2dd4bf" stroke-width="1.6"/>
       <path d="M14.5 21.5 L20 27 L30.5 14.5" stroke="#34d399" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
     </svg>
   </div>
-  <h1 style="font-size:26px;font-weight:800;color:#4f46e5;margin:0;">SentiGuard</h1>
+  <h1 style="font-size:26px;font-weight:800;color:#0d9488;margin:0;">SentiGuard</h1>
 </div>
       <p style="font-size:13px;color:#6b7280;">AI-Powered Scam &amp; Phishing Detection</p>
     </div>
@@ -172,11 +172,11 @@ export function exportPDF(scanHistory, user, options = {}) {
   <h2 style="font-size:16px;font-weight:700;margin-bottom:16px;color:#374151;">Executive Summary</h2>
   <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:32px;">
     ${[
-      { label: 'Total Scanned', value: total, color: '#4f46e5', bg: '#eef2ff' },
+      { label: 'Total Scanned', value: total, color: '#0d9488', bg: '#ccfbf1' },
       { label: 'High Risk', value: high, color: '#ef4444', bg: '#fef2f2' },
       { label: 'Medium Risk', value: medium, color: '#f59e0b', bg: '#fffbeb' },
       { label: 'Clean', value: low, color: '#22c55e', bg: '#f0fdf4' },
-      { label: 'Avg Score', value: avgScore, color: '#6366f1', bg: '#f5f3ff' },
+      { label: 'Avg Score', value: avgScore, color: '#0f766e', bg: '#f0fdfa' },
     ].map(c => `
       <div style="background:${c.bg};border-radius:10px;padding:16px;text-align:center;">
         <div style="font-size:26px;font-weight:800;color:${c.color};">${c.value}</div>

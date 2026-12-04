@@ -1,25 +1,25 @@
-/* ── SentiGuard Design System — Dark Indigo/Purple Theme ── */
+/* ── SentiGuard Design System — HexOS Ink / Teal Theme ── */
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap');
 
 :root {
-  --bg-base:       #0f1117;
-  --bg-surface:    #12151f;
-  --bg-elevated:   #1e2235;
-  --bg-border:     #2d3452;
-  --bg-hover:      #1a1d2a;
+  --bg-base:       #070b12;
+  --bg-surface:    #0b1220;
+  --bg-elevated:   #131c2e;
+  --bg-border:     #1e2a40;
+  --bg-hover:      #16202f;
 
-  --cyan-500: #06b6d4;
-  --cyan-400: #22d3ee;
-  --cyan-300: #67e8f9;
+  --cyan-500: #0d9488;
+  --cyan-400: #2dd4bf;
+  --cyan-300: #5eead4;
 
-  --accent:        #4f46e5;
-  --accent-light:  #818cf8;
-  --accent-glow:   rgba(79,70,229,0.15);
-  --accent-border: rgba(79,70,229,0.35);
+  --accent:        #0d9488;
+  --accent-light:  #2dd4bf;
+  --accent-glow:   rgba(45,212,191,0.13);
+  --accent-border: rgba(45,212,191,0.32);
 
   --text-primary:   #e2e8f0;
   --text-secondary: #94a3b8;
-  --text-muted:     #475569;
+  --text-muted:     #64748b;
 
   --red:    #f87171;
   --yellow: #fbbf24;
@@ -44,10 +44,10 @@
   --bg-border:     #e2e8f0;
   --bg-hover:      #e8edf3;
 
-  --accent:        #4f46e5;
-  --accent-light:  #4338ca;
-  --accent-glow:   rgba(79,70,229,0.08);
-  --accent-border: rgba(79,70,229,0.25);
+  --accent:        #0d9488;
+  --accent-light:  #0f766e;
+  --accent-glow:   rgba(13,148,136,0.09);
+  --accent-border: rgba(13,148,136,0.28);
 
   --text-primary:   #0f172a;
   --text-secondary: #475569;
@@ -95,19 +95,20 @@ button:focus-visible, a:focus-visible { outline-offset: 3px; }
 
 /* ── Cards ── */
 .card {
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--bg-border);
   border-radius: var(--radius-md);
   padding: 16px;
   transition: border-color 0.2s ease;
+  box-shadow: 0 1px 0 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.35);
 }
 
 .card-glow {
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-md);
   padding: 16px;
-  box-shadow: 0 0 20px var(--accent-glow);
+  box-shadow: 0 1px 0 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.35), 0 0 20px var(--accent-glow);
 }
 
 /* ── Buttons ── */
@@ -130,7 +131,7 @@ button:focus-visible, a:focus-visible { outline-offset: 3px; }
   background: var(--accent);
   color: #fff;
 }
-.btn-primary:hover:not(:disabled) { background: #6366f1; color: #fff; box-shadow: 0 2px 12px var(--accent-glow); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-light); color: #fff; box-shadow: 0 2px 12px var(--accent-glow); }
 .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .btn-secondary {
@@ -415,9 +416,9 @@ html { -webkit-text-size-adjust: 100%; }
   to   { opacity: 0; transform: translateY(-8px) scale(0.97); }
 }
 .toast {
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--accent-border);
-  box-shadow: 0 8px 28px rgba(0,0,0,0.45), 0 0 0 1px rgba(79,70,229,0.1);
+  box-shadow: 0 8px 28px rgba(0,0,0,0.45), 0 0 0 1px rgba(45,212,191,0.1);
   border-radius: var(--radius-md);
   padding: 11px 16px;
   font-size: 12.5px;
@@ -431,7 +432,7 @@ html { -webkit-text-size-adjust: 100%; }
 
 /* ── Newly-arrived email highlight (auto-merged via polling) ── */
 @keyframes newItemGlow {
-  0%   { background-color: rgba(79,70,229,0.18); }
+  0%   { background-color: rgba(45,212,191,0.16); }
   100% { background-color: transparent; }
 }
 .email-row-new { animation: newItemGlow 2.5s ease-out forwards; }

@@ -11,8 +11,8 @@ import {
 function Logo({ size = 17 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 44 44" fill="none">
-      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#4f46e5" opacity="0.18" />
-      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#818cf8" strokeWidth="1.6" />
+      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="#2dd4bf" opacity="0.18" />
+      <path d="M22 3.5 L37 9.5 V20.5 C37 30.5 30.5 37.5 22 40.5 C13.5 37.5 7 30.5 7 20.5 V9.5 Z" fill="none" stroke="#2dd4bf" strokeWidth="1.6" />
       <path d="M14.5 21.5 L20 27 L30.5 14.5" stroke="#34d399" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
     </svg>
   );
@@ -113,7 +113,7 @@ export default function Landing({ setUser }) {
           </div>
           <h1 style={{ fontSize:'clamp(24px,5vw,46px)', fontWeight:800, lineHeight:1.15, marginBottom:14, color:'var(--text-primary)' }}>
             Protect Your Inbox<br/>
-            <span style={{ background:'linear-gradient(90deg,#818cf8,#a78bfa)', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent' }}>
+            <span style={{ background:'linear-gradient(90deg,#2dd4bf,#5eead4)', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent' }}>
               With AI Intelligence
             </span>
           </h1>
@@ -143,9 +143,9 @@ export default function Landing({ setUser }) {
                 border:'var(--bg-border)',
               },
               {
-                id:'imap', icon:<Server size={22} color="#818cf8"/>,
-                iconBg:'rgba(129,140,248,0.1)', iconBorder:'rgba(129,140,248,0.2)',
-                title:'Any Email', titleColor:'#a5b4fc',
+                id:'imap', icon:<Server size={22} color="#5eead4"/>,
+                iconBg:'rgba(45,212,191,0.1)', iconBorder:'rgba(45,212,191,0.2)',
+                title:'Any Email', titleColor:'#5eead4',
                 desc:'IMAP login for Yahoo, corporate, or custom domains.',
                 features:[['Yahoo, iCloud, custom',true],['Custom domain',true],['App password login',true]],
                 border:'var(--bg-border)',
@@ -214,7 +214,7 @@ export default function Landing({ setUser }) {
               </div>
             )}
             <button className="btn btn-primary" onClick={handleMicrosoftLogin} disabled={loading}
-              style={{ width:'100%', justifyContent:'center', padding:'12px', fontSize:14, background:'#2563eb' }}>
+              style={{ width:'100%', justifyContent:'center', padding:'12px', fontSize:14 }}>
               <Mail size={15}/> {loading ? 'Connecting…' : 'Sign in with Microsoft'}
             </button>
             <p style={{ fontSize:11, color:'var(--text-muted)', textAlign:'center', marginTop:10 }}>
@@ -225,11 +225,11 @@ export default function Landing({ setUser }) {
 
         {/* IMAP */}
         {mode === 'imap' && (
-          <div className="card" style={{ width:'min(400px, 92vw)', border:'1px solid rgba(129,140,248,0.3)' }}>
+          <div className="card" style={{ width:'min(400px, 92vw)', border:'1px solid rgba(45,212,191,0.3)' }}>
             <button onClick={() => setMode('choice')} style={{ background:'none', border:'none', color:'var(--text-muted)', cursor:'pointer', fontSize:12, marginBottom:14, padding:0 }}>← Back</button>
             <div style={{ textAlign:'center', marginBottom:18 }}>
-              <Server size={26} color="#818cf8" style={{ marginBottom:10 }}/>
-              <h2 style={{ fontSize:16, fontWeight:700, color:'#a5b4fc' }}>IMAP Email Login</h2>
+              <Server size={26} color="#5eead4" style={{ marginBottom:10 }}/>
+              <h2 style={{ fontSize:16, fontWeight:700, color:'#5eead4' }}>IMAP Email Login</h2>
               <p style={{ fontSize:12, color:'var(--text-secondary)', marginTop:5 }}>Gmail, Yahoo, iCloud, or any IMAP server</p>
             </div>
             {error && (

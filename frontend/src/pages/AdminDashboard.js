@@ -392,7 +392,7 @@ export default function AdminDashboard() {
           <StatCard icon={<Users size={15} />} label="Total Users" value={stats.total_users}
             sub={`+${stats.signups_7d} in last 7 days`} />
           <StatCard icon={<ScanLine size={15} />} label="Total Scans" value={stats.total_scans}
-            sub={`+${stats.scans_7d} in last 7 days`} color="#818cf8" />
+            sub={`+${stats.scans_7d} in last 7 days`} color="#5eead4" />
           <StatCard icon={<ShieldAlert size={15} />} label="High Risk Caught" value={stats.risk_counts.HIGH || 0}
             sub={`out of ${stats.total_scans} scans`} color="var(--red)" />
           <StatCard icon={<Cpu size={15} />} label="Model Accuracy" value={
@@ -426,7 +426,7 @@ export default function AdminDashboard() {
                 <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
                 <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} allowDecimals={false} />
                 <Tooltip contentStyle={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', fontSize: 12 }} />
-                <Bar dataKey="value" fill="#818cf8" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="value" fill="#2dd4bf" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -446,7 +446,7 @@ export default function AdminDashboard() {
               <YAxis tick={{ fontSize: 11, fill: 'var(--text-muted)' }} allowDecimals={false} />
               <Tooltip contentStyle={{ background: 'var(--bg-elevated)', border: '1px solid var(--bg-border)', fontSize: 12 }}
                 labelFormatter={d => new Date(d).toLocaleDateString()} />
-              <Area type="monotone" dataKey="total" name="All scans" stroke="#818cf8" fill="rgba(129,140,248,0.15)" strokeWidth={2} />
+              <Area type="monotone" dataKey="total" name="All scans" stroke="#2dd4bf" fill="rgba(45,212,191,0.15)" strokeWidth={2} />
               <Area type="monotone" dataKey="high" name="High risk" stroke="#f87171" fill="rgba(248,113,113,0.15)" strokeWidth={2} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
             </AreaChart>
